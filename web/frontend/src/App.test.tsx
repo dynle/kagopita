@@ -11,13 +11,20 @@ const response=(value:unknown)=>({ok:true,json:async()=>value}) as Response;
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();});
 
 describe('basket UI',()=>{
-  it('captures through the shutter inside the live preview', async () => {
+  it('minimizes and captures from fullscreen, then resets and preserves the preview size', async () => {
     vi.stubGlobal('isSecureContext', true);
-    vi.stubGlobal('navigator', {
-      mediaDevices: {getUserMedia: vi.fn(async () => Object.assign(new MediaStream(), {getTracks: () => []}))},
-    });
+    const stream: MediaStream = Object.assign(new MediaStream(), {getTracks: () => []});
+    let connect!: (stream: MediaStream) => void;
+    const getUserMedia = vi.fn(async () => stream)
+      .mockImplementationOnce(() => new Promise<MediaStream>(resolve => { connect = resolve; }));
+    vi.stubGlobal('navigator', {mediaDevices: {getUserMedia}});
+    let videoWidth = 1280;
+    let videoHeight = 720;
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
-      Object.defineProperties(this, {videoWidth: {value: 640}, videoHeight: {value: 480}});
+      Object.defineProperties(this, {
+        videoWidth: {configurable:true, get:() => videoWidth},
+        videoHeight: {configurable:true, get:() => videoHeight},
+      });
     });
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({drawImage:vi.fn()} as unknown as CanvasRenderingContext2D);
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(cb => cb(new Blob(['image'], {type:'image/jpeg'})));
@@ -31,10 +38,43 @@ describe('basket UI',()=>{
     render(<Basket products={[product]} configured provider="jev" />);
     expect(screen.queryByRole('button', {name:'Capture and calculate'})).toBeNull();
     fireEvent.click(screen.getByRole('button', {name:'Start camera'}));
+    const loadingPreview = screen.getByRole('dialog', {name:'Basket camera preview'});
+    expect(loadingPreview.textContent).toContain('Starting camera');
+    expect(screen.queryByText('Point the camera at your basket')).toBeNull();
+    await act(async () => connect(stream));
     const shutter = await screen.findByRole('button', {name:'Capture and calculate'});
-    expect(shutter.closest('.scene')).toBeTruthy();
+    const scene = shutter.closest<HTMLElement>('.scene')!;
+    const initialAspectRatio = scene.style.aspectRatio;
+    expect(parseFloat(initialAspectRatio)).toBeCloseTo(1280 / 720);
+    expect(screen.getByRole('dialog', {name:'Basket camera preview'})).toBe(scene);
+    expect(document.documentElement.style.overflow).toBe('hidden');
+    fireEvent.click(screen.getByRole('button', {name:'Minimize camera'}));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.documentElement.style.overflow).toBe('');
+    expect(fetch).not.toHaveBeenCalled();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', {name:'Full screen'}));
+    expect(screen.getByRole('dialog')).toBe(scene);
     fireEvent.click(shutter);
     await waitFor(() => expect(screen.getByTestId('camera-total').textContent).toBe(yen(198)));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.documentElement.style.overflow).toBe('');
+
+    const reset = screen.getByRole('button', {name:'Reset to live camera'});
+    expect(reset.closest('.scene')).toBe(scene);
+    fireEvent.click(reset);
+    expect(screen.getByTestId('camera-total').textContent).toBe('—');
+    expect(screen.queryByAltText('Basket frame used for recognition')).toBeNull();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', {name:'Stop camera'}));
+    videoWidth = 0;
+    videoHeight = 0;
+    fireEvent.click(screen.getByRole('button', {name:'Start camera'}));
+    await screen.findByRole('button', {name:'Stop camera'});
+    expect(scene.style.aspectRatio).toBe(initialAspectRatio);
+
   });
   it('uses the default model and remembers a different selection across reloads', async () => {
     const preferences = new Map<string, string>();

@@ -44,3 +44,76 @@
 .camera-shutter:active span { scale: .9; }
 .camera-shutter:focus-visible { outline: 3px solid #83dfb0; outline-offset: 4px; }
 .camera-shutter:disabled { opacity: .5; cursor: default; }
+
+.scene-media.camera-inactive { opacity: 0; }
+.camera-reset {
+  position: absolute;
+  z-index: 5;
+  right: calc(50% + 43px);
+  bottom: 19px;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #ffffff80;
+  border-radius: 50%;
+  background: #12241bdb;
+  color: #fff;
+  font-size: 28px;
+  line-height: 1;
+  cursor: pointer;
+}
+.camera-reset:focus-visible { outline: 3px solid #83dfb0; outline-offset: 4px; }
+
+#root {
+  padding-inline-start: env(safe-area-inset-left, 0px);
+  padding-inline-end: env(safe-area-inset-right, 0px);
+}
+.scene.scene-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  background: #101713;
+  touch-action: none;
+  overscroll-behavior: none;
+}
+.scene-fullscreen .camera-shutter {
+  bottom: max(18px, calc(env(safe-area-inset-bottom, 0px) + 12px));
+}
+.camera-minimize {
+  position: absolute;
+  z-index: 5;
+  left: max(14px, calc(env(safe-area-inset-left, 0px) + 8px));
+  top: max(14px, calc(env(safe-area-inset-top, 0px) + 8px));
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid #ffffff80;
+  border-radius: 50%;
+  background: #12241bdb;
+  color: #fff;
+  font-size: 18px;
+  cursor: pointer;
+}
+.camera-minimize:focus-visible { outline: 3px solid #83dfb0; outline-offset: 4px; }
+.fullscreen-camera-note {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  bottom: max(94px, calc(env(safe-area-inset-bottom, 0px) + 88px));
+  width: max-content;
+  max-width: 80%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #12241be6;
+  color: #fff;
+  text-align: center;
+}
