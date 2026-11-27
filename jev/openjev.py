@@ -18,7 +18,7 @@ class OpenJevClient(JevClient):
     max_products = MAX_PRODUCTS
     configuration_error = "Set KAGOPITA_OPENJEV_URL to enable local recognition."
 
-    def __init__(self, base_url: str, model: str = DEFAULT_MODEL, transport=None, *, api_key=""):
+    def __init__(self, base_url: str, model: str = DEFAULT_MODEL, transport=None, *, api_key="", samples: int | None = 1):
         super().__init__(api_key, model, transport)
         url = httpx.URL(base_url) if base_url else None
         if url and (
@@ -26,11 +26,28 @@ class OpenJevClient(JevClient):
             or url.username or url.password or url.path not in {"", "/"} or url.query or url.fragment
         ):
             raise ValueError("KAGOPITA_OPENJEV_URL must be an HTTP loopback origin, such as http://127.0.0.1:8080.")
+        if samples is not None and not 1 <= samples <= 32:
+            raise ValueError("KAGOPITA_OPENJEV_SAMPLES must be auto or an integer from 1 to 32.")
+        self.samples = samples
         self.base_url = str(url).rstrip("/") if url else ""
 
     @property
     def configured(self) -> bool:
         return bool(self.base_url)
+
+    def availability_error(self) -> str | None:
+        if not self.configured:
+            return self.configuration_error
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        try:
+            with httpx.Client(timeout=0.75, transport=self.transport, trust_env=False) as client:
+                response = client.get(f"{self.base_url}/v1/models", headers=headers)
+                response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            return f"Local OpenJev returned HTTP {exc.response.status_code}. Check its server settings."
+        except httpx.RequestError:
+            return "Local OpenJev is offline. Start the model server and refresh model status."
+        return None
 
     def _request(self, payload: dict, files: list) -> dict:
         if any(len(file[1][1]) > MAX_IMAGE_BYTES for file in files):
@@ -55,6 +72,8 @@ class OpenJevClient(JevClient):
                 for _, (_, data, mime) in files
             ],
         }
+        if self.samples is not None:
+            body["samples"] = self.samples
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         try:
             with httpx.Client(timeout=120, transport=self.transport, trust_env=False) as client:
@@ -73,8 +92,12 @@ class OpenJevClient(JevClient):
 
 
 def openjev_from_env() -> OpenJevClient:
+    setting = os.getenv("KAGOPITA_OPENJEV_SAMPLES", "1").strip().lower()
+    if setting != "auto" and (not setting.isascii() or not setting.isdecimal() or len(setting) > 2):
+        raise ValueError("KAGOPITA_OPENJEV_SAMPLES must be auto or an integer from 1 to 32.")
     return OpenJevClient(
         os.getenv("KAGOPITA_OPENJEV_URL", DEFAULT_URL).strip(),
         os.getenv("KAGOPITA_OPENJEV_MODEL", DEFAULT_MODEL).strip(),
+        samples=None if setting == "auto" else int(setting),
         api_key=os.getenv("OPENJEV_API_KEY", "").strip(),
     )

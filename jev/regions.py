@@ -89,3 +89,53 @@ def build_detections(frame: bytes, result: dict, targets: list[tuple]) -> tuple[
                            "box": box, "polygon": polygon, "geometry": "contour" if polygon else "box",
                            "confidence": answer["confidence"]})
     return detections, warnings
+
+
+def estimate_foreground_outlines(frame: bytes, expected_count: int) -> list[list[dict]]:
+    """Find separated silhouettes on a uniform background without assigning SKU labels."""
+    if expected_count <= 0:
+        return []
+
+    try:
+        image = cv2.imdecode(np.frombuffer(frame, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if image is None:
+            return []
+        height, width = image.shape[:2]
+        scale = min(1.0, 480 / max(height, width))
+        width, height = round(width * scale), round(height * scale)
+        if min(width, height) < 16:
+            return []
+
+        resized = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
+        lab = cv2.cvtColor(resized, cv2.COLOR_BGR2LAB).astype(np.float32)
+        border = np.concatenate((lab[0], lab[-1], lab[1:-1, 0], lab[1:-1, -1]))
+        background = np.median(border, axis=0)
+        border_variation = np.percentile(np.linalg.norm(border - background, axis=1), 90)
+        if border_variation > 18:
+            return []
+
+        distance = np.linalg.norm(lab - background, axis=2)
+        mask = (distance > max(18, border_variation + 8)).astype(np.uint8) * 255
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+        outlines = []
+        area = width * height
+        for contour in contours:
+            if cv2.contourArea(contour) < area * 0.002:
+                continue
+            x, y, w, h = cv2.boundingRect(contour)
+            if x == 0 or y == 0 or x + w == width or y + h == height:
+                return []
+            polygon = cv2.approxPolyDP(contour, 0.004 * cv2.arcLength(contour, True), True)
+            if not 3 <= len(polygon) <= 128:
+                return []
+            outlines.append([
+                {"x": round(float(px) / width, 5), "y": round(float(py) / height, 5)}
+                for px, py in polygon.reshape(-1, 2)
+            ])
+        return outlines if len(outlines) == expected_count else []
+    except cv2.error:
+        return []

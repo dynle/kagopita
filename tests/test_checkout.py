@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from database.catalog import Catalog
 from database.models import ProductInput
@@ -24,6 +24,7 @@ def photo():
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("KAGOPITA_RECOGNIZER", "openjev")
     monkeypatch.setenv("KAGOPITA_OPENJEV_URL", "")
     return TestClient(create_app(tmp_path))
 
@@ -138,11 +139,14 @@ def test_openjev_capture_uses_local_json_api_and_catalog_price(tmp_path, photo, 
     requests = []
 
     def respond(request):
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"models": []})
         requests.append(request)
         assert str(request.url) == "http://127.0.0.1:8080/v1/systemone"
         assert "authorization" not in request.headers
         body = json.loads(request.content)
         assert body["model"] == "openjev-latest"
+        assert body["samples"] == 1
         assert len(body["images"]) == 2
         assert body["images"][0] != body["images"][1]
         for image in body["images"]:
@@ -165,17 +169,51 @@ def test_openjev_capture_uses_local_json_api_and_catalog_price(tmp_path, photo, 
         return httpx.Response(200, json={"model": body["model"], "answers": answers})
 
     provider = OpenJevClient("http://127.0.0.1:8080", transport=httpx.MockTransport(respond))
+    monkeypatch.setenv("KAGOPITA_RECOGNIZER", "jev")
     monkeypatch.setattr("web.app.openjev_from_env", lambda: provider)
     with TestClient(create_app(tmp_path)) as client:
-        assert client.get("/api/status").json()["recognition_max_products"] == 7
+        status = client.get("/api/status").json()
+        assert status["recognition_provider"] == "jev"
+        assert status["recognition_models"]["openjev"]["available"] is True
+        assert status["recognition_models"]["openjev"]["max_products"] == 7
         assert register(client, photo).status_code == 201
         output = io.BytesIO()
-        Image.new("RGB", (40, 30), "blue").save(output, "JPEG")
-        result = client.post("/api/basket/recognize", files={"photo": ("basket.jpg", output.getvalue(), "image/jpeg")})
+        basket = Image.new("RGB", (240, 160), "white")
+        draw = ImageDraw.Draw(basket)
+        draw.rectangle((23, 34, 78, 118), fill="darkblue")
+        draw.rectangle((143, 34, 198, 118), fill="darkblue")
+        basket.save(output, "JPEG")
+        result = client.post("/api/basket/recognize", data={"provider": "openjev"},
+                             files={"photo": ("basket.jpg", output.getvalue(), "image/jpeg")})
     assert result.status_code == 200
     quote = result.json()
     assert quote["source"] == "openjev"
     assert quote["total_jpy"] == 396
     assert quote["items"][0]["quantity"] == 2
     assert quote["detections"] == []
+    assert len(quote["item_outlines"]) == 2
     assert len(requests) == 1
+
+
+@pytest.mark.parametrize("outlines", ["0", "1"])
+def test_hosted_jev_selection_sets_localization_and_requires_key(tmp_path, photo, monkeypatch, outlines):
+    from jev.client import JevClient
+
+    monkeypatch.setenv("KAGOPITA_RECOGNIZER", "jev")
+    monkeypatch.setenv("KAGOPITA_JEV_OUTLINES", outlines)
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+    configured = []
+
+    def capture_config(key, model, *, localize):
+        configured.append(localize)
+        return JevClient(key, model, localize=localize)
+
+    monkeypatch.setattr("web.app.JevClient", capture_config)
+    with TestClient(create_app(tmp_path)) as client:
+        status = client.get("/api/status").json()
+        assert status["recognition_provider"] == "jev"
+        assert status["recognition_configured"] is False
+        result = client.post("/api/basket/recognize", files={"photo": ("basket.jpg", photo, "image/jpeg")})
+        assert result.status_code == 503
+        assert "TYPESAFE_API_KEY" in result.json()["detail"]
+    assert configured == [outlines == "1"]

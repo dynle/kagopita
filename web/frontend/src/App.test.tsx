@@ -3,40 +3,68 @@ import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library
 import {App} from './App';
 import {Basket} from './Basket';
 import {Overlay, validDetection} from './Overlay';
-import {demoDetections} from './demo';
 import {yen} from './api';
-import type {Product, Quote} from './types';
+import type {Detection, Product, Quote} from './types';
 
 const product:Product={id:'milk',jan_code:'0490123456789',name:'Milk',price_jpy:198,tax_category:'reduced',category:'食品',image_name:'milk.jpg',photo_ready:true,created_at:'test'};
 const response=(value:unknown)=>({ok:true,json:async()=>value}) as Response;
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();});
 
 describe('basket UI',()=>{
-  it('shows a large demo total and three contours with no network calls',()=>{
-    const fetch=vi.fn();vi.stubGlobal('fetch',fetch);
-    const {container}=render(<Basket demo products={[]} configured={false}/>);
-    expect(screen.getByTestId('camera-total').textContent).toBe('—');
-    fireEvent.click(screen.getByRole('button',{name:'Show demo total'}));
-    expect(screen.getByTestId('camera-total').textContent).toBe(yen(574));
-    expect(container.querySelectorAll('.contours polygon')).toHaveLength(3);
-    expect(container.querySelectorAll('.detection-label')).toHaveLength(3);
-    expect(screen.getByText('UI DEMO · simulated results')).toBeTruthy();
-    expect(fetch).not.toHaveBeenCalled();
+  it('captures through the shutter inside the live preview', async () => {
+    vi.stubGlobal('isSecureContext', true);
+    vi.stubGlobal('navigator', {
+      mediaDevices: {getUserMedia: vi.fn(async () => Object.assign(new MediaStream(), {getTracks: () => []}))},
+    });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+      Object.defineProperties(this, {videoWidth: {value: 640}, videoHeight: {value: 480}});
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({drawImage:vi.fn()} as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(cb => cb(new Blob(['image'], {type:'image/jpeg'})));
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-frame');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const fetch = vi.fn(async (_path: string, options: RequestInit) => {
+      expect((options.body as FormData).get('provider')).toBe('jev');
+      return response({source:'jev', total_jpy:198, items:[]});
+    });
+    vi.stubGlobal('fetch', fetch);
+    render(<Basket products={[product]} configured provider="jev" />);
+    expect(screen.queryByRole('button', {name:'Capture and calculate'})).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name:'Start camera'}));
+    const shutter = await screen.findByRole('button', {name:'Capture and calculate'});
+    expect(shutter.closest('.scene')).toBeTruthy();
+    fireEvent.click(shutter);
+    await waitFor(() => expect(screen.getByTestId('camera-total').textContent).toBe(yen(198)));
   });
-  it('clears demo amounts and contours when returning to the real camera',async()=>{
-    vi.stubGlobal('fetch',vi.fn(async(path:string)=>response(path==='/api/status'?{recognition_configured:false}:[])));
-    const {container}=render(<App/>);
-    fireEvent.click(screen.getByRole('button',{name:'Try the demo →'}));
-    fireEvent.click(screen.getByRole('button',{name:'Show demo total'}));
-    expect(screen.getByTestId('camera-total').textContent).toBe(yen(574));
-    fireEvent.click(screen.getByRole('button',{name:'Return to camera'}));
-    expect(screen.getByTestId('camera-total').textContent).toBe('—');
-    expect(container.querySelector('.detection-layer')).toBeNull();
-    await waitFor(()=>expect(screen.getByRole('button',{name:'Capture and calculate'}).hasAttribute('disabled')).toBe(true));
+  it('uses the default model and remembers a different selection across reloads', async () => {
+    const preferences = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => preferences.get(key) ?? null,
+      setItem: (key: string, value: string) => preferences.set(key, value),
+    });
+    const status = {
+      recognition_provider: 'jev',
+      recognition_models: {
+        jev: {available:true, max_products:20},
+        openjev: {available:false, reason:'Local OpenJev is offline.', max_products:7},
+      },
+    };
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => response(path === '/api/status' ? status : [product])));
+    const first = render(<App />);
+    await screen.findByText('TypeSafe Jev configured');
+    const jev = screen.getByRole<HTMLInputElement>('radio', {name:'TypeSafe Jev'});
+    expect(jev.checked).toBe(true);
+    fireEvent.click(screen.getByRole('radio', {name:'Local OpenJev'}));
+    expect(screen.getByText('Local OpenJev is offline.')).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Choose photo').disabled).toBe(true);
+    first.unmount();
+    render(<App />);
+    await screen.findByText('Local OpenJev is offline.');
+    expect(screen.getByRole<HTMLInputElement>('radio', {name:'Local OpenJev'}).checked).toBe(true);
   });
   it('renders zero as a number and invalidates a manual quote after an edit',async()=>{
     vi.stubGlobal('fetch',vi.fn(async()=>response({source:'manual',total_jpy:0,items:[]})));
-    render(<Basket demo={false} products={[product]} configured={false}/>);
+    render(<Basket products={[product]} configured={false}/>);
     fireEvent.click(screen.getByRole('button',{name:'Calculate from quantities'}));
     await waitFor(()=>expect(screen.getByTestId('camera-total').textContent).toBe(yen(0)));
     fireEvent.change(screen.getByLabelText('Milk quantity'),{target:{value:'2'}});
@@ -51,13 +79,13 @@ describe('basket UI',()=>{
     vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
     const quote:Quote={source:'openjev',total_jpy:198,items:[],complete_estimate:false,review_reasons:['Verify the quantity'],detections:[]};
     vi.stubGlobal('fetch',vi.fn(async()=>response(quote)));
-    render(<Basket demo={false} products={[product]} configured/>);
+    render(<Basket products={[product]} configured/>);
     fireEvent.change(screen.getByLabelText('Choose photo'),{target:{files:[new File(['data'],'basket.jpg',{type:'image/jpeg'})]}});
     await waitFor(()=>expect(screen.getByTestId('camera-total').textContent).toBe(yen(198)));
     expect(screen.getAllByText('Partial estimate')).toHaveLength(2);
     expect(screen.getByAltText('Basket frame used for recognition')).toBeTruthy();
   });
-  it('discards a late response after changing mode',async()=>{
+  it('discards a late response after leaving the camera',async()=>{
     vi.stubGlobal('createImageBitmap',vi.fn(async()=>({width:640,height:480,close:vi.fn()})));
     vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:vi.fn()} as unknown as CanvasRenderingContext2D);
     vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(cb=>cb(new Blob(['image'],{type:'image/jpeg'})));
@@ -65,18 +93,25 @@ describe('basket UI',()=>{
     vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
     let finish!:(r:Response)=>void;
     const fetch=vi.fn(()=>new Promise<Response>(resolve=>{finish=resolve;}));vi.stubGlobal('fetch',fetch);
-    const {rerender}=render(<Basket key="live" demo={false} products={[product]} configured/>);
+    const {rerender}=render(<Basket key="live" products={[product]} configured/>);
     fireEvent.change(screen.getByLabelText('Choose photo'),{target:{files:[new File(['data'],'basket.jpg',{type:'image/jpeg'})]}});
     await waitFor(()=>expect(fetch).toHaveBeenCalledTimes(1));
-    rerender(<Basket key="demo" demo products={[]} configured={false}/>);
+    rerender(<Basket key="different" products={[]} configured={false}/>);
     await act(async()=>finish(response({source:'openjev',total_jpy:999,items:[],detections:[]})));
     expect(screen.getByTestId('camera-total').textContent).toBe('—');
   });
 });
 
+const sampleDetection: Detection = {
+  instance_id: 'one', product_id: product.id, name: product.name, unit_price_jpy: product.price_jpy,
+  box: {left: .13, top: .3, right: .4, bottom: .6},
+  polygon: [{x:.13,y:.3}, {x:.4,y:.32}, {x:.38,y:.6}, {x:.14,y:.58}],
+  geometry: 'contour', confidence: 1,
+};
+
 describe('normalized geometry',()=>{
   it('shares the full image coordinate system and rejects invalid geometry',()=>{
-    const valid=demoDetections[0];
+    const valid=sampleDetection;
     expect(validDetection(valid)).toBe(true);
     expect(validDetection({...valid,box:{...valid.box,left:NaN}})).toBe(false);
     expect(validDetection({...valid,polygon:[{x:-1,y:.3},{x:.1,y:.2},{x:.2,y:.4}]})).toBe(false);
@@ -86,8 +121,16 @@ describe('normalized geometry',()=>{
     expect(container.querySelectorAll('polygon')).toHaveLength(1);
     expect(container.querySelector('polygon')?.getAttribute('points')).toContain('130,300');
   });
+  it('draws one distinct color per estimated outline without assigning a product label', () => {
+    const outlines = [sampleDetection.polygon!, [{x:.6,y:.2}, {x:.8,y:.2}, {x:.8,y:.5}]];
+    const {container} = render(<Overlay detections={[]} outlines={outlines} />);
+    const polygons = Array.from(container.querySelectorAll('polygon'));
+    expect(polygons).toHaveLength(2);
+    expect(new Set(polygons.map(p => p.style.stroke)).size).toBe(2);
+    expect(container.querySelector('.detection-label')).toBeNull();
+  });
   it('distinguishes a bounding box fallback from a contour',()=>{
-    const {container}=render(<Overlay detections={[{...demoDetections[0],geometry:'box',polygon:undefined}]}/>);
+    const {container}=render(<Overlay detections={[{...sampleDetection,geometry:'box',polygon:undefined}]}/>);
     expect(container.querySelector('.box-fallback')).toBeTruthy();
     expect(screen.getByText('Estimated bounds')).toBeTruthy();
   });

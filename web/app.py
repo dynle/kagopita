@@ -2,6 +2,7 @@ import os
 import time
 from pathlib import Path
 from threading import Lock
+from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -11,9 +12,10 @@ from pydantic import ValidationError
 from database.catalog import Catalog
 from database.imports import ImportDrafts, ImportInvalid, MAX_CSV_BYTES, template_csv
 from database.models import BasketInput, ProductInput
-from jev.client import RecognitionError
-from jev.openjev import MAX_PRODUCTS, openjev_from_env
+from jev.client import MAX_PRODUCTS as JEV_MAX_PRODUCTS, JevClient, RecognitionError
+from jev.openjev import MAX_PRODUCTS as OPENJEV_MAX_PRODUCTS, openjev_from_env
 from jev.pricing import price_basket
+from jev.regions import estimate_foreground_outlines
 from web.images import MAX_UPLOAD_BYTES, normalize_image
 
 
@@ -21,7 +23,19 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
     app = FastAPI(title="Kagopita", version="0.1.0")
     catalog = Catalog(data_dir or Path(os.getenv("KAGOPITA_DATA_DIR", "database/data")))
     catalog.migrate_headers()
-    provider = recognizer if recognizer is not None else openjev_from_env()
+    default_provider = os.getenv("KAGOPITA_RECOGNIZER", "jev").strip().lower()
+    if default_provider not in {"openjev", "jev"}:
+        raise ValueError("KAGOPITA_RECOGNIZER must be openjev or jev.")
+    providers = {
+        "jev": JevClient(
+            os.getenv("TYPESAFE_API_KEY", "").strip(),
+            os.getenv("JEV_MODEL", "jev-1.14.0"),
+            localize=os.getenv("KAGOPITA_JEV_OUTLINES", "1").strip() == "1",
+        ),
+        "openjev": openjev_from_env(),
+    }
+    if recognizer is not None:
+        providers[default_provider] = recognizer
     recognition_lock = Lock()
     static = Path(__file__).parent / "dist"
     app.state.catalog = catalog
@@ -43,8 +57,21 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
 
     @app.get("/api/status")
     def status():
-        return {"recognition_configured": recognizer is not None or provider.configured,
-                "recognition_max_products": getattr(provider, "max_products", MAX_PRODUCTS),
+        models = {}
+        for name, provider in providers.items():
+            configured = provider is recognizer or provider.configured
+            reason = None
+            if not configured:
+                reason = provider.configuration_error
+            elif name == "openjev" and provider is not recognizer:
+                reason = provider.availability_error()
+            max_products = JEV_MAX_PRODUCTS if name == "jev" else OPENJEV_MAX_PRODUCTS
+            models[name] = {"configured": configured, "available": reason is None,
+                            "reason": reason, "max_products": getattr(provider, "max_products", max_products)}
+        selected = models[default_provider]
+        return {"recognition_configured": selected["configured"],
+                "recognition_provider": default_provider, "recognition_max_products": selected["max_products"],
+                "recognition_models": models,
                 "mode": "prototype", "currency": "JPY", "tax_included": True}
 
     @app.get("/api/products")
@@ -132,7 +159,12 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
             raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/basket/recognize")
-    def recognize(photo: UploadFile = File(...)):
+    def recognize(
+        photo: UploadFile = File(...),
+        provider: Literal["jev", "openjev"] | None = Form(None),
+    ):
+        provider_name = provider or default_provider
+        recognizer_for_request = providers[provider_name]
         if not recognition_lock.acquire(blocking=False):
             photo.file.close()
             raise HTTPException(429, "A captured frame is already being analyzed.")
@@ -140,9 +172,23 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
         try:
             frame = normalize_image(photo.file.read(MAX_UPLOAD_BYTES + 1))
             snapshot = catalog.list()
-            decision = provider.recognize(frame, snapshot, catalog.images)
+            decision = recognizer_for_request.recognize(frame, snapshot, catalog.images)
             quote = price_basket(decision.pop("items"), snapshot)
-            return {**quote, **decision, "source": "openjev", "elapsed_ms": round((time.monotonic() - started) * 1000)}
+            outlines = []
+            count = sum(line["quantity"] for line in quote["items"])
+            outline_notice = None
+            if provider_name == "openjev" and count and not decision.get("detections"):
+                if decision.get("complete_estimate"):
+                    outlines = estimate_foreground_outlines(frame, count)
+                    if not outlines:
+                        outline_notice = "Outlines unavailable. Use a plain background and leave space between products."
+                else:
+                    outline_notice = "Outlines withheld because this estimate needs review."
+            return {
+                **quote, **decision, "item_outlines": outlines,
+                "outline_notice": outline_notice, "source": provider_name,
+                "elapsed_ms": round((time.monotonic() - started) * 1000),
+            }
         except RecognitionError as exc:
             raise HTTPException(503, str(exc)) from exc
         except ValueError as exc:
