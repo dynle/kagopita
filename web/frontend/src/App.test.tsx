@@ -10,6 +10,73 @@ const product:Product={id:'milk',jan_code:'0490123456789',name:'Milk',price_jpy:
 const response=(value:unknown)=>({ok:true,json:async()=>value}) as Response;
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();});
 
+describe('account UI', () => {
+  it('shows the login form and gives members checkout, account points and logout', async () => {
+    vi.stubGlobal('isSecureContext', true);
+    const user = {user_id:'one', login_id:'member1', name:'山田 花子', points:0, role:'member'};
+    const fetch = vi.fn(async (path: string) => {
+      if (path === '/api/auth/session' || path === '/api/auth/logout') return response({user:null});
+      if (path === '/api/auth/login') return response({user});
+      if (path === '/api/status') return response({});
+      if (path === '/api/products') return response([]);
+      throw new Error(`Unexpected request: ${path}`);
+    });
+    vi.stubGlobal('fetch', fetch);
+    render(<App />);
+    const login = await screen.findByRole('button', {name:'ログイン'});
+    expect(screen.getByRole('button', {name:'会員登録'})).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText('ログインID'), {target:{value:'member1'}});
+    fireEvent.change(screen.getByLabelText('パスワード'), {target:{value:'member-password'}});
+    fireEvent.submit(login.closest('form')!);
+    await screen.findByRole('heading', {name:'お会計'});
+    expect(screen.queryByRole('button', {name:/商品マスター/})).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name:'会員情報を開く'}));
+    expect(screen.getByRole('heading', {name:'会員情報'})).toBeTruthy();
+    expect(screen.queryByRole('heading', {name:'お会計'})).toBeNull();
+    expect(screen.getByText('0 pt')).toBeTruthy();
+    expect(screen.queryByRole('button', {name:'マスターパスワード変更'})).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name:'前の画面に戻る'}));
+    expect(screen.getByRole('heading', {name:'お会計'})).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name:'会員情報を開く'}));
+    fireEvent.click(screen.getByRole('button', {name:'ログアウト'}));
+    expect(await screen.findByRole('button', {name:'ログイン'})).toBeTruthy();
+  });
+
+  it('asks for the master password on administrator signup and shows admin controls', async () => {
+    vi.stubGlobal('isSecureContext', true);
+    const user = {user_id:'admin1', login_id:'admin1', name:'管理者', points:0, role:'admin'};
+    vi.stubGlobal('fetch', vi.fn(async (path: string, request?: RequestInit) => {
+      if (path === '/api/auth/session') return response({user:null});
+      if (path === '/api/auth/signup') {
+        expect(JSON.parse(String(request?.body))).toMatchObject({admin:true, master_password:'1234'});
+        return response({user});
+      }
+      if (path === '/api/status') return response({});
+      if (path === '/api/products') return response([]);
+      throw new Error(`Unexpected request: ${path}`);
+    }));
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', {name:'会員登録'}));
+    expect(screen.queryByLabelText('マスターパスワード')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', {name:'管理者として登録'}));
+    fireEvent.change(screen.getByLabelText('お名前'), {target:{value:'管理者'}});
+    fireEvent.change(screen.getByLabelText('ログインID'), {target:{value:'admin1'}});
+    fireEvent.change(screen.getByLabelText('パスワード', {exact:true}), {target:{value:'admin-password'}});
+    fireEvent.change(screen.getByLabelText('パスワード（確認）'), {target:{value:'admin-password'}});
+    fireEvent.change(screen.getByLabelText('マスターパスワード'), {target:{value:'1234'}});
+    fireEvent.submit(screen.getByRole('button', {name:'登録する'}).closest('form')!);
+    expect(await screen.findByRole('button', {name:/商品マスター/})).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name:'会員情報を開く'}));
+    expect(screen.queryByLabelText('現在のパスワード')).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name:'マスターパスワード変更'}));
+    expect(screen.getByLabelText('現在のパスワード')).toBeTruthy();
+    expect(screen.getByLabelText('新しいパスワード（8文字以上）')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name:'キャンセル'}));
+    expect(screen.queryByLabelText('現在のパスワード')).toBeNull();
+  });
+});
+
 describe('basket UI',()=>{
   it('minimizes and captures from fullscreen, then resets and preserves the preview size', async () => {
     vi.stubGlobal('isSecureContext', true);
@@ -89,7 +156,11 @@ describe('basket UI',()=>{
         openjev: {available:false, reason:'Local OpenJev is offline. Start the model server and refresh model status.', max_products:7},
       },
     };
-    vi.stubGlobal('fetch', vi.fn(async (path: string) => response(path === '/api/status' ? status : [product])));
+    const user = {user_id:'one', login_id:'member1', name:'山田 花子', points:0, role:'member'};
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/auth/session') return response({user});
+      return response(path === '/api/status' ? status : [product]);
+    }));
     const first = render(<App />);
     await screen.findByText('TypeSafe Jev · 利用可');
     const jev = screen.getByRole<HTMLInputElement>('radio', {name:'TypeSafe Jev'});

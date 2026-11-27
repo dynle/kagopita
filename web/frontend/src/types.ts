@@ -1,3 +1,10 @@
+export type AccountUser = {
+  user_id: string;
+  login_id: string;
+  name: string;
+  points: number;
+  role: 'member' | 'admin';
+};
 export type Tax = 'standard' | 'reduced' | 'exempt';
 export type ProductInput = {jan_code: string; name: string; price_jpy: number; tax_category: Tax; category: string};
 export type Product = ProductInput & {id: string; image_name: string; photo_ready: boolean; created_at: string};

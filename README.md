@@ -37,6 +37,12 @@ python -m uvicorn web.app:create_app --factory --reload --env-file .env --host 1
 
 Open the [app](http://127.0.0.1:8000) to register products and enter quantities manually. FastAPI also serves [interactive API documentation](http://127.0.0.1:8000/docs). For frontend development, keep the backend on port 8000 and run `npm run dev --prefix web/frontend`. Vite serves the app locally on port 5173 and proxies API requests to the backend.
 
+### Accounts
+
+Use **会員登録** to create a member account. To create an administrator, select **管理者として登録** and enter the initial master password, `1234`. After signing in, open the account icon and change the master password before sharing the app. Only admins can open or edit the product master. Accounts start at zero points.
+
+`database/data/users.csv` stores account details and salted password hashes. The rotated master password hash is stored separately in `database/data/admin-master.hash`. Sessions expire after 12 hours or when the one-worker server restarts. Use HTTPS on other devices.
+
 ### Camera controls
 
 Open **Check basket**, pick the recognition model, and select **Start camera**. Tap the white shutter button in the camera preview to capture and calculate. **Choose photo** accepts an existing image.
@@ -77,7 +83,7 @@ Set `KAGOPITA_JEV_OUTLINES=0` for a single count request when comparing latency 
 
 ### Live camera on a phone or tablet
 
-Run this only on a trusted Wi-Fi network. The prototype has no user authentication and other devices on the network can reach the app.
+Run this only on a trusted Wi-Fi network. Other devices on the network can reach the sign-in page.
 
 1. Connect the Mac and the test device to the same Wi-Fi. On the Mac, find the IPv4 address in **System Settings → Wi-Fi → Details → TCP/IP**.
 2. Install mkcert with `brew install mkcert`. From the Kagopita root, build the frontend and run the HTTPS launcher. Replace the example IP with your Mac's Wi-Fi address.

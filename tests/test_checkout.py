@@ -23,10 +23,10 @@ def photo():
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(tmp_path, monkeypatch, sign_in_admin):
     monkeypatch.setenv("KAGOPITA_RECOGNIZER", "openjev")
     monkeypatch.setenv("KAGOPITA_OPENJEV_URL", "")
-    return TestClient(create_app(tmp_path))
+    return sign_in_admin(TestClient(create_app(tmp_path), base_url="https://testserver"))
 
 
 def register(client, photo, **overrides):
@@ -128,7 +128,7 @@ def test_ui_assets_served(client):
         assert client.get(path).status_code == 200
 
 
-def test_openjev_capture_uses_local_json_api_and_catalog_price(tmp_path, photo, monkeypatch):
+def test_openjev_capture_uses_local_json_api_and_catalog_price(tmp_path, photo, monkeypatch, sign_in_admin):
     import base64
     import json
 
@@ -171,7 +171,8 @@ def test_openjev_capture_uses_local_json_api_and_catalog_price(tmp_path, photo, 
     provider = OpenJevClient("http://127.0.0.1:8080", transport=httpx.MockTransport(respond))
     monkeypatch.setenv("KAGOPITA_RECOGNIZER", "jev")
     monkeypatch.setattr("web.app.openjev_from_env", lambda: provider)
-    with TestClient(create_app(tmp_path)) as client:
+    with TestClient(create_app(tmp_path), base_url="https://testserver") as client:
+        sign_in_admin(client)
         status = client.get("/api/status").json()
         assert status["recognition_provider"] == "jev"
         assert status["recognition_models"]["openjev"]["available"] is True
@@ -196,7 +197,7 @@ def test_openjev_capture_uses_local_json_api_and_catalog_price(tmp_path, photo, 
 
 
 @pytest.mark.parametrize("outlines", ["0", "1"])
-def test_hosted_jev_selection_sets_localization_and_requires_key(tmp_path, photo, monkeypatch, outlines):
+def test_hosted_jev_selection_sets_localization_and_requires_key(tmp_path, photo, monkeypatch, outlines, sign_in_admin):
     from jev.client import JevClient
 
     monkeypatch.setenv("KAGOPITA_RECOGNIZER", "jev")
@@ -209,7 +210,8 @@ def test_hosted_jev_selection_sets_localization_and_requires_key(tmp_path, photo
         return JevClient(key, model, localize=localize)
 
     monkeypatch.setattr("web.app.JevClient", capture_config)
-    with TestClient(create_app(tmp_path)) as client:
+    with TestClient(create_app(tmp_path), base_url="https://testserver") as client:
+        sign_in_admin(client)
         status = client.get("/api/status").json()
         assert status["recognition_provider"] == "jev"
         assert status["recognition_configured"] is False

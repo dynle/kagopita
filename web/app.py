@@ -4,11 +4,12 @@ from pathlib import Path
 from threading import Lock
 from typing import Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
+from database.accounts import Accounts
 from database.catalog import Catalog
 from database.imports import ImportDrafts, ImportInvalid, MAX_CSV_BYTES, template_csv
 from database.models import BasketInput, ProductInput
@@ -16,6 +17,7 @@ from jev.client import MAX_PRODUCTS as JEV_MAX_PRODUCTS, JevClient, RecognitionE
 from jev.openjev import MAX_PRODUCTS as OPENJEV_MAX_PRODUCTS, openjev_from_env
 from jev.pricing import price_basket
 from jev.regions import estimate_foreground_outlines
+from web.auth import setup_auth
 from web.images import MAX_UPLOAD_BYTES, normalize_image
 
 
@@ -39,11 +41,14 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
     recognition_lock = Lock()
     static = Path(__file__).parent / "dist"
     app.state.catalog = catalog
+    auth = setup_auth(app, Accounts(catalog.directory))
+    signed_in = [Depends(auth.require_user)]
+    admin_only = [Depends(auth.require_admin)]
     imports = ImportDrafts(catalog)
 
     @app.middleware("http")
     async def local_write_guard(request, call_next):
-        # No auth in this local-only prototype. Prevent cross-site form submissions.
+        # Restrict cross-site requests before account or catalog mutations.
         origin = request.headers.get("origin")
         if request.method not in {"GET", "HEAD", "OPTIONS"} and (
             (origin and origin != str(request.base_url).rstrip("/"))
@@ -55,7 +60,7 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
         response.headers["Cache-Control"] = "no-store"
         return response
 
-    @app.get("/api/status")
+    @app.get("/api/status", dependencies=signed_in)
     def status():
         models = {}
         for name, provider in providers.items():
@@ -74,12 +79,12 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
                 "recognition_models": models,
                 "mode": "prototype", "currency": "JPY", "tax_included": True}
 
-    @app.get("/api/products")
+    @app.get("/api/products", dependencies=signed_in)
     def products():
         return [{**p.model_dump(), "photo_ready": bool(p.image_name) and (catalog.images / p.image_name).is_file()}
                 for p in catalog.list()]
 
-    @app.post("/api/products", status_code=201)
+    @app.post("/api/products", status_code=201, dependencies=admin_only)
     def create_product(name: str = Form(...), price_jpy: str = Form(...),
                        jan_code: str = Form(...), tax_category: str = Form(...),
                        category: str = Form(...), photo: UploadFile = File(...)):
@@ -95,7 +100,7 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
         finally:
             photo.file.close()
 
-    @app.patch("/api/products/{product_id}")
+    @app.patch("/api/products/{product_id}", dependencies=admin_only)
     def update_product(product_id: str, values: ProductInput):
         try:
             return catalog.update(product_id, values)
@@ -104,14 +109,14 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
-    @app.get("/api/products/{product_id}/photo")
+    @app.get("/api/products/{product_id}/photo", dependencies=admin_only)
     def product_photo(product_id: str):
         product = next((p for p in catalog.list() if p.id == product_id), None)
         if not product or not (catalog.images / product.image_name).is_file():
             raise HTTPException(404, "Product photo not found.")
         return FileResponse(catalog.images / product.image_name, media_type="image/jpeg")
 
-    @app.put("/api/products/{product_id}/photo")
+    @app.put("/api/products/{product_id}/photo", dependencies=admin_only)
     def attach_photo(product_id: str, photo: UploadFile = File(...)):
         try:
             image = normalize_image(photo.file.read(MAX_UPLOAD_BYTES + 1))
@@ -123,12 +128,12 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
         finally:
             photo.file.close()
 
-    @app.get("/api/catalog-template.csv")
+    @app.get("/api/catalog-template.csv", dependencies=admin_only)
     def import_template():
         return Response(template_csv(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="kagopita-import-template.csv"'})
 
-    @app.post("/api/catalog/import/preview")
+    @app.post("/api/catalog/import/preview", dependencies=admin_only)
     def preview_import(file: UploadFile = File(...)):
         try:
             return {"valid": True, **imports.prepare(file.file.read(MAX_CSV_BYTES + 1))}
@@ -137,7 +142,7 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
         finally:
             file.file.close()
 
-    @app.post("/api/catalog/import/commit")
+    @app.post("/api/catalog/import/commit", dependencies=admin_only)
     def commit_import(token: str = Form(...)):
         try:
             return imports.commit(token)
@@ -146,19 +151,19 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
         except OSError as exc:
             raise HTTPException(503, "Could not back up or save the catalog. Check server disk space and file permissions.") from exc
 
-    @app.get("/api/catalog.csv")
+    @app.get("/api/catalog.csv", dependencies=admin_only)
     def export_catalog():
         return Response("\ufeff" + catalog.export(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="kagopita-products.csv"'})
 
-    @app.post("/api/basket/quote")
+    @app.post("/api/basket/quote", dependencies=signed_in)
     def quote(basket: BasketInput):
         try:
             return {**price_basket(basket.items, catalog.list()), "source": "manual", "needs_review": True}
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
-    @app.post("/api/basket/recognize")
+    @app.post("/api/basket/recognize", dependencies=signed_in)
     def recognize(
         photo: UploadFile = File(...),
         provider: Literal["jev", "openjev"] | None = Form(None),

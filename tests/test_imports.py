@@ -27,9 +27,9 @@ def csv_bytes(rows, encoding="utf-8-sig", header=FIELDS):
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(tmp_path, monkeypatch, sign_in_admin):
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-    return TestClient(create_app(tmp_path))
+    return sign_in_admin(TestClient(create_app(tmp_path), base_url="https://testserver"))
 
 
 @pytest.fixture
@@ -203,7 +203,7 @@ def test_template_has_only_headers_and_no_fake_goods(client):
     assert products[0].price_jpy == 198
 
 
-def test_legacy_catalog_header_is_migrated_with_backup(tmp_path, photo):
+def test_legacy_catalog_header_is_migrated_with_backup(tmp_path, photo, sign_in_admin):
     store = Catalog(tmp_path)
     product = store.create(ProductInput(jan_code="0490123456789", name="Milk", price_jpy=198,
                                         tax_category="reduced", category="Dairy"), photo)
@@ -213,7 +213,8 @@ def test_legacy_catalog_header_is_migrated_with_backup(tmp_path, photo):
         writer.writerow(product.model_dump())
     original = store.path.read_bytes()
 
-    with TestClient(create_app(tmp_path)) as client:
+    with TestClient(create_app(tmp_path), base_url="https://testserver") as client:
+        sign_in_admin(client)
         assert client.get("/api/products").json() == [{**product.model_dump(), "photo_ready": True}]
         export = client.get("/api/catalog.csv").content.decode("utf-8-sig")
     expected = ["ID", "ITEM_JAN_CODE", "ITEM_NAME", "UNIT_PRICE", "TAX_CATEGORY",

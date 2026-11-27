@@ -1,10 +1,15 @@
 import {serverMessage} from './messages';
+
+export const sessionExpiredEvent = 'kagopita:session-expired';
 export {serverMessage} from './messages';
 
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(path, options);
   const body = await response.json().catch(() => null);
   if (!response.ok) {
+    if (response.status === 401 && path !== '/api/auth/login') {
+      window.dispatchEvent(new Event(sessionExpiredEvent));
+    }
     const fallback = response.status === 422 ? '入力内容を確認してください。' : `処理に失敗しました（HTTP ${response.status}）。`;
     throw new Error(serverMessage(body?.detail, fallback));
   }

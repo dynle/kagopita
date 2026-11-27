@@ -1,5 +1,14 @@
 // Translate display messages at the browser boundary while preserving API diagnostics.
 const messages = new Map<string, string>([
+  ['Check the account form.', '入力内容を確認してください。'],
+  ['Sign in required.', 'ログインしてください。'],
+  ['Administrator access required.', '管理者権限が必要です。'],
+  ['This login ID is already registered.', 'このログインIDは使用済みです。'],
+  ['Incorrect login ID or password.', 'ログインIDまたはパスワードが違います。'],
+  ['Incorrect master password.', 'マスターパスワードが違います。'],
+  ['Use a different master password.', '別のマスターパスワードを入力してください。'],
+  ['Too many account requests. Try again later.', '操作が多すぎます。しばらくしてからお試しください。'],
+  ['Use HTTPS to sign in from another device.', 'ログインにはHTTPS接続が必要です。'],
   ['Set TYPESAFE_API_KEY on the server.', 'TypeSafe JevのAPIキーが未設定です。'],
   ['Set KAGOPITA_OPENJEV_URL to enable local recognition.', 'Local OpenJevの接続先が未設定です。'],
   ['Local OpenJev is offline. Start the model server and refresh model status.', 'Local OpenJevを起動し、状態を更新してください。'],
