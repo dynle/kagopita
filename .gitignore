@@ -229,3 +229,9 @@ node_modules/
 
 # Local evaluation images, annotated ground truth and provider results
 evaluation-data/
+
+# Local HTTPS certificate authority and private keys
+/.local-tls/
+
+# Optional upstream OpenJev checkout used for local inference
+/openjev/
