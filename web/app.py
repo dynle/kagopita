@@ -20,6 +20,7 @@ from web.images import MAX_UPLOAD_BYTES, normalize_image
 def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
     app = FastAPI(title="Kagopita", version="0.1.0")
     catalog = Catalog(data_dir or Path(os.getenv("KAGOPITA_DATA_DIR", "database/data")))
+    catalog.migrate_headers()
     provider = recognizer if recognizer is not None else openjev_from_env()
     recognition_lock = Lock()
     static = Path(__file__).parent / "dist"

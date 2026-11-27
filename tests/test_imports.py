@@ -9,6 +9,7 @@ from PIL import Image
 
 from database.catalog import Catalog
 from database.imports import ImportDrafts, ImportInvalid, MAX_CSV_BYTES, parse_csv
+from database.models import ProductInput
 from jev.client import JevClient, RecognitionError
 from web.app import create_app
 
@@ -194,4 +195,34 @@ def test_invalid_photo_does_not_erase_existing_photo(client, photo):
 def test_template_has_only_headers_and_no_fake_goods(client):
     result = client.get("/api/catalog-template.csv")
     assert result.status_code == 200
-    assert list(csv.reader(io.StringIO(result.content.decode("utf-8-sig")))) == [FIELDS]
+    assert list(csv.reader(io.StringIO(result.content.decode("utf-8-sig")))) == [
+        ["ITEM_JAN_CODE", "ITEM_NAME", "UNIT_PRICE", "TAX_CATEGORY", "ITEM_CATEGORY"]
+    ]
+    products, _ = parse_csv(result.content + "0490123456789,Milk,198,reduced,Dairy\r\n".encode())
+    assert products[0].jan_code == "0490123456789"
+    assert products[0].price_jpy == 198
+
+
+def test_legacy_catalog_header_is_migrated_with_backup(tmp_path, photo):
+    store = Catalog(tmp_path)
+    product = store.create(ProductInput(jan_code="0490123456789", name="Milk", price_jpy=198,
+                                        tax_category="reduced", category="Dairy"), photo)
+    with store.path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=Catalog.legacy_fields)
+        writer.writeheader()
+        writer.writerow(product.model_dump())
+    original = store.path.read_bytes()
+
+    with TestClient(create_app(tmp_path)) as client:
+        assert client.get("/api/products").json() == [{**product.model_dump(), "photo_ready": True}]
+        export = client.get("/api/catalog.csv").content.decode("utf-8-sig")
+    expected = ["ID", "ITEM_JAN_CODE", "ITEM_NAME", "UNIT_PRICE", "TAX_CATEGORY",
+                "ITEM_CATEGORY", "ITEM_IMAGE", "CREATED_AT"]
+    assert next(csv.reader(io.StringIO(export))) == expected
+    with store.path.open(encoding="utf-8", newline="") as handle:
+        assert next(csv.reader(handle)) == expected
+    assert store.list() == [product]
+    assert (store.images / product.image_name).read_bytes() == photo
+    store.migrate_headers()
+    backups = list((tmp_path / "backups").glob("*.csv"))
+    assert len(backups) == 1 and backups[0].read_bytes() == original

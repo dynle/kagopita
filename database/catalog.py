@@ -25,8 +25,21 @@ def version_of(products: list[Product]) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
+CSV_COLUMNS = {
+    "id": "ID",
+    "jan_code": "ITEM_JAN_CODE",
+    "name": "ITEM_NAME",
+    "price_jpy": "UNIT_PRICE",
+    "tax_category": "TAX_CATEGORY",
+    "category": "ITEM_CATEGORY",
+    "image_name": "ITEM_IMAGE",
+    "created_at": "CREATED_AT",
+}
+
+
 class Catalog:
-    fields = ["id", "jan_code", "name", "price_jpy", "tax_category", "category", "image_name", "created_at"]
+    fields = list(CSV_COLUMNS.values())
+    legacy_fields = list(CSV_COLUMNS)
 
     def __init__(self, directory: Path):
         self.directory = directory
@@ -41,12 +54,17 @@ class Catalog:
                 return []
             with self.path.open(encoding="utf-8", newline="") as handle:
                 reader = csv.DictReader(handle)
-                if reader.fieldnames != self.fields:
+                if reader.fieldnames == self.fields:
+                    column_names = CSV_COLUMNS
+                elif reader.fieldnames == self.legacy_fields:
+                    column_names = {field: field for field in self.legacy_fields}
+                else:
                     raise ValueError("Invalid product CSV header.")
                 products = []
                 ids = set()
                 jan_codes = set()
-                for row in reader:
+                for stored_row in reader:
+                    row = {field: stored_row[column] for field, column in column_names.items()}
                     row["price_jpy"] = int(row["price_jpy"])
                     product = Product.model_validate(row)
                     if product.id in ids or product.jan_code in jan_codes:
@@ -67,13 +85,41 @@ class Catalog:
                 name = handle.name
                 writer = csv.DictWriter(handle, fieldnames=self.fields)
                 writer.writeheader()
-                writer.writerows(product.model_dump() for product in products)
+                writer.writerows(self._csv_row(product.model_dump()) for product in products)
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(name, self.path)
         finally:
             if name and Path(name).exists():
                 Path(name).unlink()
+
+    @staticmethod
+    def _csv_row(row: dict) -> dict:
+        return {column: row[field] for field, column in CSV_COLUMNS.items()}
+
+    def _backup(self) -> str | None:
+        if not self.path.exists():
+            return None
+        backups = self.directory / "backups"
+        backups.mkdir(exist_ok=True)
+        filename = f"products-{uuid4().hex}.csv"
+        with (backups / filename).open("xb") as backup:
+            backup.write(self.path.read_bytes())
+            backup.flush()
+            os.fsync(backup.fileno())
+        return filename
+
+    def migrate_headers(self) -> None:
+        with self.lock:
+            if not self.path.exists():
+                return
+            with self.path.open(encoding="utf-8", newline="") as handle:
+                headings = next(csv.reader(handle), None)
+            if headings != self.legacy_fields:
+                return
+            products = self.list()
+            self._backup()
+            self._write(products)
 
     def create(self, values: ProductInput, image: bytes) -> Product:
         with self.lock:
@@ -163,15 +209,7 @@ class Catalog:
                     products.append(Product(**value.model_dump(), id=uuid4().hex,
                                             created_at=datetime.now(timezone.utc).isoformat()))
             # Back up the exact previous catalog before any replacement. Images are retained.
-            backup_name = None
-            if self.path.exists():
-                backups = self.directory / "backups"
-                backups.mkdir(exist_ok=True)
-                backup_name = f"products-{uuid4().hex}.csv"
-                with (backups / backup_name).open("xb") as backup:
-                    backup.write(self.path.read_bytes())
-                    backup.flush()
-                    os.fsync(backup.fileno())
+            backup_name = self._backup()
             self._write(products)
             return {"counts": preview["counts"], "backup_name": backup_name}
 
@@ -186,7 +224,7 @@ class Catalog:
             # Preserve leading zeroes and prevent spreadsheet formula interpretation.
             row["jan_code"] = "'" + row["jan_code"]
             row["category"] = spreadsheet_safe(row["category"])
-            writer.writerow(row)
+            writer.writerow(self._csv_row(row))
         return output.getvalue()
 
 

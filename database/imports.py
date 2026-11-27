@@ -9,21 +9,27 @@ from threading import Lock
 
 from pydantic import ValidationError
 
-from database.catalog import Catalog
+from database.catalog import CSV_COLUMNS, Catalog
 from database.models import ProductInput
 
 MAX_CSV_BYTES = 2 * 1024 * 1024
 MAX_ROWS = 1000
 FIELDS = ("jan_code", "name", "price_jpy", "tax_category", "category")
-HEADERS = {**{key: key for key in FIELDS}, "JAN商品コード": "jan_code", "商品名": "name",
-           "販売価格": "price_jpy", "税区分": "tax_category", "部門・カテゴリー": "category"}
+HEADERS = {
+    **{key: key for key in FIELDS},
+    **{CSV_COLUMNS[key]: key for key in FIELDS},
+    "JAN商品コード": "jan_code", "商品JANコード": "jan_code",
+    "商品名": "name", "商品名称": "name",
+    "販売価格": "price_jpy", "単価": "price_jpy",
+    "税区分": "tax_category", "部門・カテゴリー": "category",
+}
 TAX_LABELS = {"標準税率": "standard", "軽減税率": "reduced", "非課税": "exempt",
               "standard": "standard", "reduced": "reduced", "exempt": "exempt"}
 
 
 class ImportInvalid(ValueError):
     def __init__(self, errors: list[dict]):
-        super().__init__("CSVの内容を確認してください。")
+        super().__init__("Check the CSV contents.")
         self.errors = errors
 
 
@@ -54,7 +60,7 @@ def parse_csv(content: bytes) -> tuple[list[ProductInput], str]:
                 continue
             fields = {key: value.strip() for key, value in zip(keys, row)}
             if len(fields["price_jpy"]) > 8 or not fields["price_jpy"].isascii() or not fields["price_jpy"].isdecimal():
-                errors.append({"row": line_number, "message": "販売価格 must be a whole yen amount without currency symbols or decimals."})
+                errors.append({"row": line_number, "message": "UNIT_PRICE must be a whole yen amount without currency symbols or decimals."})
                 continue
             fields["price_jpy"] = int(fields["price_jpy"])
             fields["tax_category"] = TAX_LABELS.get(fields["tax_category"], fields["tax_category"])
@@ -115,4 +121,4 @@ class ImportDrafts:
 
 def template_csv() -> str:
     # Header-only template avoids registering fictitious products accidentally.
-    return "\ufeffJAN商品コード,商品名,販売価格,税区分,部門・カテゴリー\r\n"
+    return "\ufeff" + ",".join(CSV_COLUMNS[key] for key in FIELDS) + "\r\n"
