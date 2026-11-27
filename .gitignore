@@ -218,3 +218,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Kagopita local state and frontend tooling
+.env.*
+!.env.example
+database/data/
+node_modules/
+.DS_Store
+.codegraph/
+
+# Local evaluation images, annotated ground truth and provider results
+evaluation-data/
