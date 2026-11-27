@@ -15,7 +15,7 @@ async function canvasFrame(source: CanvasImageSource, width: number, height: num
   return {blob,url:URL.createObjectURL(blob),width:canvas.width,height:canvas.height};
 }
 
-export function Basket({demo,products,configured}:{demo:boolean;products:Product[];configured:boolean}) {
+export function Basket({demo,products,configured,maxProducts=7}:{demo:boolean;products:Product[];configured:boolean;maxProducts?:number}) {
   const video=useRef<HTMLVideoElement>(null), media=useRef<MediaStream|null>(null);
   const mounted=useRef(true), generation=useRef(0), request=useRef<AbortController|null>(null), inflight=useRef(false), timer=useRef<ReturnType<typeof setTimeout>|null>(null);
   const [camera,setCamera]=useState(false), [starting,setStarting]=useState(false), [busy,setBusy]=useState(false);
@@ -24,8 +24,8 @@ export function Basket({demo,products,configured}:{demo:boolean;products:Product
   const [quote,setQuote]=useState<Quote|null>(null), [error,setError]=useState('');
   const [quantities,setQuantities]=useState<Record<string,string>>({});
   const missing=products.filter(p=>!p.photo_ready).length;
-  const ready=configured && products.length>0 && products.length<=20 && missing===0;
-  const reason=!configured?'The Jev key is not configured. Try the demo or enter quantities manually.':!products.length?'Register products in the catalog first.':products.length>20?'This recognition trial supports up to 20 product types.':missing?`${missing} products need reference photos.`:'';
+  const ready=configured && products.length>0 && products.length<=maxProducts && missing===0;
+  const reason=!configured?'Local OpenJev is disabled. Try the demo or enter quantities manually.':!products.length?'Register products in the catalog first.':products.length>maxProducts?`OpenJev supports up to ${maxProducts} product types.`:missing?`${missing} products need reference photos.`:'';
   const stopAuto=useCallback(()=>{autoRef.current=false;setAuto(false);if(timer.current)clearTimeout(timer.current);},[]);
   const invalidate=useCallback(()=>{generation.current++;request.current?.abort();setQuote(null);setError('');},[]);
   const stopCamera=useCallback(()=>{stopAuto();invalidate();media.current?.getTracks().forEach(track=>{track.onended=null;track.stop();});media.current=null;setCamera(false);setFrame(null);if(video.current)video.current.srcObject=null;},[stopAuto,invalidate]);
@@ -80,7 +80,7 @@ export function Basket({demo,products,configured}:{demo:boolean;products:Product
   return <div className="checkout-grid"><section className="camera-card" aria-label="Camera and recognition results">
     <div className="camera-heading"><span className="camera-title">Basket camera</span><span className="scene-status">{demo?'UI DEMO · simulated results':frame?'Analyzed frame':camera?'● LIVE':'Camera idle'}</span></div>
     <div className="scene" style={{aspectRatio:aspect}}>
-      {demo?<DemoScene/>:<><video ref={video} className="scene-media" autoPlay muted playsInline hidden={!!frame||!camera} onLoadedMetadata={()=>{if(video.current)setDimensions({width:video.current.videoWidth||4,height:video.current.videoHeight||3});}}/>{frame&&<img className="scene-media" src={frame.url} alt="Basket frame used for recognition"/>}{!camera&&!frame&&<div className="camera-empty"><span>⌑</span><h2>Point the camera at your basket</h2><p>Turn on the camera or choose a photo.<br/>Try the demo without an API key.</p></div>}</>}
+      {demo?<DemoScene/>:<><video ref={video} className="scene-media" autoPlay muted playsInline hidden={!!frame||!camera} onLoadedMetadata={()=>{if(video.current)setDimensions({width:video.current.videoWidth||4,height:video.current.videoHeight||3});}}/>{frame&&<img className="scene-media" src={frame.url} alt="Basket frame used for recognition"/>}{!camera&&!frame&&<div className="camera-empty"><span>⌑</span><h2>Point the camera at your basket</h2><p>Turn on the camera or choose a photo.<br/>Try the demo without a model server.</p></div>}</>}
       {quote&&quote.source!=='manual'&&<Overlay detections={quote.detections??[]}/>}
       <div className="camera-total" aria-live="polite"><span>{totalLabel}</span><strong data-testid="camera-total">{busy?'…':quote?yen(quote.total_jpy):'—'}</strong></div>
       {busy&&<div className="analyzing"><span className="spinner"/>Analyzing</div>}
@@ -91,7 +91,7 @@ export function Basket({demo,products,configured}:{demo:boolean;products:Product
       <label className={`upload-button ${!ready||busy?'disabled':''}`}>Choose photo<input type="file" accept="image/jpeg,image/png" capture="environment" disabled={!ready||busy} onChange={e=>{const f=e.target.files?.[0];e.target.value='';stopAuto();if(f)analyze(f);}}/></label>
     </> }</div>
     {!demo&&<div className="camera-options"><label><input type="checkbox" checked={auto} disabled={!ready||!camera||(busy&&!auto)} onChange={e=>{if(e.target.checked){autoRef.current=true;setAuto(true);analyze();}else stopAuto();}}/> Continuous analysis <small>3 seconds after each response</small></label>{frame&&camera&&<button className="text-button" onClick={()=>{stopAuto();invalidate();setFrame(null);}}>Live view</button>}</div>}
-    <p className="camera-help">{demo?'This demo uses an illustration with preset outlines. It runs without saving data or calling the API.':reason||'Analysis sends the captured frame and product photos to TypeSafe and incurs API usage.'}</p>
+    <p className="camera-help">{demo?'This demo uses an illustration with preset outlines. It runs without saving data or calling the API.':reason||'Analysis uses the captured frame and reference photos on the local OpenJev server.'}</p>
     {error&&<p role="alert" className="notice error">{error}</p>}
   </section><aside className="receipt-card"><p className="eyebrow">YOUR BASKET</p><div className="receipt-title"><h2>Basket details</h2><span>{quote?.items.reduce((sum,i)=>sum+i.quantity,0)??0} items</span></div>
     {quote?<><div className="receipt-lines">{quote.items.length?quote.items.map(i=><div className="receipt-line" key={i.product_id}><div><strong>{i.name}</strong><small>{yen(i.unit_price_jpy)} × {i.quantity}</small></div><b>{yen(i.subtotal_jpy)}</b></div>):<p className="empty-note">No products detected. Check that the basket is empty.</p>}</div><div className="receipt-total"><span>{totalLabel}</span><strong>{yen(quote.total_jpy)}</strong><small>Tax included</small></div><p className="review-note">{demo?'Sample receipt for the demo.':'Verify the products and quantities before checkout.'}</p></>:<div className="receipt-empty"><span>▤</span><p>Capture your basket<br/>to see its contents here.</p></div>}

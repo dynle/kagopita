@@ -11,7 +11,8 @@ from pydantic import ValidationError
 from database.catalog import Catalog
 from database.imports import ImportDrafts, ImportInvalid, MAX_CSV_BYTES, template_csv
 from database.models import BasketInput, ProductInput
-from jev.client import JevClient, RecognitionError
+from jev.client import RecognitionError
+from jev.openjev import MAX_PRODUCTS, openjev_from_env
 from jev.pricing import price_basket
 from web.images import MAX_UPLOAD_BYTES, normalize_image
 
@@ -19,8 +20,7 @@ from web.images import MAX_UPLOAD_BYTES, normalize_image
 def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
     app = FastAPI(title="Kagopita", version="0.1.0")
     catalog = Catalog(data_dir or Path(os.getenv("KAGOPITA_DATA_DIR", "database/data")))
-    api_key = os.getenv("TYPESAFE_API_KEY", "").strip()
-    provider = recognizer or JevClient(api_key, os.getenv("JEV_MODEL", "jev-1.14.0"), localize=True)
+    provider = recognizer if recognizer is not None else openjev_from_env()
     recognition_lock = Lock()
     static = Path(__file__).parent / "dist"
     app.state.catalog = catalog
@@ -42,7 +42,8 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
 
     @app.get("/api/status")
     def status():
-        return {"recognition_configured": bool(api_key) or recognizer is not None,
+        return {"recognition_configured": recognizer is not None or provider.configured,
+                "recognition_max_products": getattr(provider, "max_products", MAX_PRODUCTS),
                 "mode": "prototype", "currency": "JPY", "tax_included": True}
 
     @app.get("/api/products")
@@ -140,7 +141,7 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
             snapshot = catalog.list()
             decision = provider.recognize(frame, snapshot, catalog.images)
             quote = price_basket(decision.pop("items"), snapshot)
-            return {**quote, **decision, "source": "jev", "elapsed_ms": round((time.monotonic() - started) * 1000)}
+            return {**quote, **decision, "source": "openjev", "elapsed_ms": round((time.monotonic() - started) * 1000)}
         except RecognitionError as exc:
             raise HTTPException(503, str(exc)) from exc
         except ValueError as exc:

@@ -49,7 +49,7 @@ describe('basket UI',()=>{
     vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(cb=>cb(new Blob(['image'],{type:'image/jpeg'})));
     vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:test-frame');
     vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
-    const quote:Quote={source:'jev',total_jpy:198,items:[],complete_estimate:false,review_reasons:['Verify the quantity'],detections:[]};
+    const quote:Quote={source:'openjev',total_jpy:198,items:[],complete_estimate:false,review_reasons:['Verify the quantity'],detections:[]};
     vi.stubGlobal('fetch',vi.fn(async()=>response(quote)));
     render(<Basket demo={false} products={[product]} configured/>);
     fireEvent.change(screen.getByLabelText('Choose photo'),{target:{files:[new File(['data'],'basket.jpg',{type:'image/jpeg'})]}});
@@ -69,7 +69,7 @@ describe('basket UI',()=>{
     fireEvent.change(screen.getByLabelText('Choose photo'),{target:{files:[new File(['data'],'basket.jpg',{type:'image/jpeg'})]}});
     await waitFor(()=>expect(fetch).toHaveBeenCalledTimes(1));
     rerender(<Basket key="demo" demo products={[]} configured={false}/>);
-    await act(async()=>finish(response({source:'jev',total_jpy:999,items:[],detections:[]})));
+    await act(async()=>finish(response({source:'openjev',total_jpy:999,items:[],detections:[]})));
     expect(screen.getByTestId('camera-total').textContent).toBe('—');
   });
 });

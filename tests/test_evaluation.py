@@ -168,7 +168,7 @@ def test_cli_validate_never_connects_and_live_requires_explicit_flags(setup, tmp
     catalog, _, manifest = setup
     def no_client(*args, **kwargs):
         pytest.fail("Validation must not instantiate a live API client")
-    monkeypatch.setattr("jev.evaluate.JevClient", no_client)
+    monkeypatch.setattr("jev.evaluate.openjev_from_env", no_client)
     args = [str(manifest), "--data-dir", str(catalog.directory)]
     assert main(["validate", *args]) == 0
     assert json.loads(capsys.readouterr().out)["api_calls"] == 0

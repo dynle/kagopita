@@ -2,7 +2,7 @@
 
 Kagopita uses a camera to estimate which products are in a shopping basket and how many units it contains. It calculates the estimated total using prices from the store’s product master.
 
-The local prototype supports product and photo registration, CSV import and export, manual quantity entry, and repeated camera capture using the Jev image API. Live recognition accuracy and physical phone cameras still need testing. Payment and production authentication are outside the current implementation. See the [development plan](docs/development-plan.md) for the research questions and acceptance criteria.
+The local prototype supports product and photo registration, CSV import and export, manual quantity entry, and repeated camera capture using a local OpenJev server. Live recognition accuracy and physical phone cameras still need testing. Payment and production authentication are outside the current implementation. See the [development plan](docs/development-plan.md) for the research questions and acceptance criteria.
 
 ## Project structure
 
@@ -41,13 +41,31 @@ Open the [app](http://127.0.0.1:8000) to register products and enter quantities 
 
 Use the demo button above the camera, then the button below the sample basket to display three products, outlines, names, prices and a ¥574 total. The illustration and coordinates are fixed. The demo runs without a key or API calls and clears its results when you return to camera mode.
 
-To enable recognition, set `TYPESAFE_API_KEY` in the local `.env` file and restart the server. The key stays on the server and is excluded from Git. The status indicator reports whether a key is configured. A successful request is needed to verify connectivity.
+### Start OpenJev on an Apple Silicon Mac
 
-Turning on the camera starts a local preview. Analyzing a frame, choosing a photo, or enabling continuous analysis sends the basket image and reference photos to TypeSafe and incurs API usage. Continuous analysis waits for a response and another three seconds before the next request. Hiding the page or switching to the catalog stops the camera. A failed quantity analysis stops repetition and clears the previous total.
+Install the upstream server in a separate directory and virtual environment. The first start downloads the DiffusionGemma weights. The 4-bit model needs about 16 GB just to load, plus working memory. Use a small catalog on a 32 GB Mac and close memory-heavy apps if needed. See the [upstream Apple Silicon setup](https://github.com/razorback16/openjev#apple-silicon).
 
-The app overlays the total, names, unit prices and outlines on the frame used for analysis. Returning to live view clears those results. Desktop layouts place the camera beside the receipt. At widths of 700 pixels or less the receipt appears below it.
+```sh
+git clone https://github.com/razorback16/openjev.git
+cd openjev
+git checkout b4339c6
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[mlx]'
+OPENJEV_BACKEND=mlx OPENJEV_MLX_CACHE_LIMIT_GB=4 python -m openjev
+```
 
-A capture can generate two API requests, one for counts and another for locations. Location analysis supports up to 30 physical items. Uncertain or overlapping locations can be omitted. OpenCV GrabCut refines the Jev bounding box into a candidate outline. When refinement fails, the app displays a dashed estimated box. If localization fails, the estimated quantities remain available for review. Overlapping items, transparent packaging and similar background colors still require physical testing. See [TypeSafe Box](https://docs.typesafe.ai/primitives/box) and [OpenCV GrabCut](https://docs.opencv.org/4.x/d8/d83/tutorial_py_grabcut.html).
+Keep OpenJev running on loopback port 8080. In another terminal, check that the vision model is listed with `curl --fail http://127.0.0.1:8080/v1/models`. Then start Kagopita from its own project root using the commands above. Its default OpenJev URL and model are `http://127.0.0.1:8080` and `openjev-latest`. Set `OPENJEV_API_KEY` in Kagopita's local environment only if the local model server requires the same token. The app status shows configuration. A successful capture verifies inference.
+
+### Create a test catalog and check the total
+
+1. Open **Product catalog** and register three to five products, each with its own reference photo. Use a unique 8- or 13-digit JAN and a known tax-inclusive yen price. Alternatively import the five-field CSV and attach the missing photos afterward.
+2. The first save or applied import creates `database/data/products.csv` automatically. Product photos are saved under `database/data/images/`. For a separate pilot catalog, set `KAGOPITA_DATA_DIR=database/data/pilot` before starting the server. Both paths stay outside Git.
+3. Open **Check basket**. Enter two units of a ¥198 product and use **Calculate from quantities**. Confirm that the total is ¥396.
+4. Photograph those two units with both packages visible. Use **Choose photo** or **Start camera** followed by **Capture and calculate**. Compare the detected quantity, ¥396 expected total and any review notices. Then try one unit, an empty basket and two different products.
+5. When the still-image cases work, enable **Continuous analysis** and add or remove an item. Each result replaces the previous estimate. The next frame is captured three seconds after the last response. This flow samples the camera and analyzes one still frame per request.
+
+The backend sends the frame and reference photos only to the local OpenJev server. The analyzed frame shows the total, and the receipt lists product names, quantities and prices. OpenJev's count flow uses one request per frame. The simulated demo continues to show sample outlines.
 
 ### Phones
 
@@ -91,7 +109,7 @@ The server holds up to eight previews for ten minutes. Restarting clears them. C
 
 ## Recognition limits
 
-Jev estimates quantities for up to 20 catalog products, from zero to ten units per product. The catalog supplies all prices. Manual entries allow up to 99 units per product, including merged entries with the same ID.
+OpenJev estimates quantities for up to seven catalog products (one basket image plus seven reference images), from zero to ten units per product. The catalog supplies all prices. Manual entries allow up to 99 units per product, including merged entries with the same ID.
 
 Uncertain counts, unfamiliar products or suspected occlusion can produce a partial estimate. High confidence cannot establish that nothing is hidden. Every result sets `needs_review` to true. A true `complete_estimate` means the response contained no uncertainty flags. Each frame replaces the previous estimate. Duplicate detections within one frame and multiple real units of the same product require evaluation.
 
@@ -120,7 +138,7 @@ The dependency audit at that time reported six high-severity development-tool en
 
 ## Physical basket evaluation
 
-Prepare photos and verified JANs, quantities and totals using the [evaluation guide](docs/evaluation.md). Validation runs without a key. A live run sends photos and incurs usage.
+Prepare photos and verified JANs, quantities and totals using the [evaluation guide](docs/evaluation.md). Validation runs without a key. A live run sends photos to the local OpenJev server.
 
 ```sh
 python -m jev.evaluate validate evaluation-data/pilot/dataset.json
@@ -133,4 +151,4 @@ The evaluator measures basket contents and totals separately, includes API error
 
 The frontend uses React, TypeScript and Vite and the backend uses FastAPI. The responsive web app covers registration, updates, CSV imports and photo attachment. Offline PWA support and a native React Native app remain outside the implementation.
 
-The jev directory contains the paid API adapter, question construction and response validation. The official documentation reviewed on November 18, 2026 described image input as experimental. See [TypeSafe images](https://docs.typesafe.ai/images), [Choice](https://docs.typesafe.ai/primitives/choice) and the [Jev 1.14 announcement](https://typesafe.ai/blog/jev-1-14).
+The jev directory contains the OpenJev JSON adapter, shared question construction and response validation, and the original TypeSafe adapter used by legacy contract tests. The app and evaluation CLI use OpenJev. See the [upstream API contract](https://github.com/razorback16/openjev#api).

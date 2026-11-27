@@ -1,10 +1,10 @@
 # Kagopita physical basket evaluation
 
-Measure whether predicted products, unit counts and estimated totals match a real basket. The CLI makes one count-and-price request per image. Its metrics exclude the web app’s additional localization call and GrabCut contours. Physical accuracy has yet to be measured with live Jev responses and real photos. Solid-color images and fixed responses in tests exercise the evaluator.
+Measure whether predicted products, unit counts and estimated totals match a real basket. The CLI makes one count request per image and calculates prices from the catalog. The OpenJev web flow also uses one count request per frame. Physical accuracy has yet to be measured with local OpenJev responses and real photos. Solid-color images and fixed responses in tests exercise the evaluator.
 
 ## 1. Prepare the trial
 
-Start with 5–10 products from one store and register their master data and reference photos. The adapter supports up to 20 products. Include easily distinguished items and similar SKUs, such as different flavors or sizes of the same brand.
+Start with three to five products from one store and register their master data and reference photos. OpenJev accepts up to seven reference products per basket request. Include easily distinguished items and similar SKUs, such as different flavors or sizes of the same brand.
 
 Keep photos, store prices, annotations and responses under the Git-ignored evaluation-data directory.
 
@@ -89,18 +89,18 @@ Hashes can miss crops, recompression and small alterations. Verify independence 
 
 ## 4. Run live evaluation
 
-Set TYPESAFE_API_KEY in a local .env file or the environment. Environment variables take precedence. The live command sends basket and reference photos to TypeSafe and incurs API usage. The guide was prepared without a live call.
+Start the local OpenJev server as described in the [README](../README.md). The runner uses KAGOPITA_OPENJEV_URL and KAGOPITA_OPENJEV_MODEL from the environment or local .env file, with environment variables taking precedence. The live command sends the images to your local model.
 
 ```sh
 python -m jev.evaluate run evaluation-data/pilot/dataset.json \
   --live --max-calls 10 --output evaluation-data/runs/pilot-01
 ```
 
-The default call limit is ten. If the dataset exceeds the limit, execution stops before sending any requests. Check the full case count before increasing the limit. Each case uses one request without automatic retry. The limit counts requests and does not cap monetary charges.
+The default call limit is ten. If the dataset exceeds the limit, execution stops before sending any requests. Check the full case count before increasing the limit. Each case uses one request without automatic retry. The limit counts requests.
 
 Choose a new output directory. The runner validates all inputs and snapshots photos and prices before sending cases sequentially. It excludes the API key from result files.
 
-The runner continues after API errors and exits with code 1 if any occurred. Input or configuration errors return code 2. An interruption such as Ctrl+C preserves completed cases and records the run status. Check calls_started, planned_cases and status before interpreting partial results. The output cannot establish whether an in-flight request was billed when interrupted. Rerunning starts new paid requests.
+The runner continues after API errors and exits with code 1 if any occurred. Input or configuration errors return code 2. An interruption such as Ctrl+C preserves completed cases and records the run status. Check calls_started, planned_cases and status before interpreting partial results. Rerunning starts a new local evaluation.
 
 ## 5. Interpret results
 
@@ -129,7 +129,7 @@ The source field distinguishes live_api runs from injected test_fixture response
 | incorrect_clear_count | Contents or total were wrong without a model uncertainty signal. |
 | overcharge/undercharge | Counts and amounts above or below ground truth for responses received. Errors are recorded separately and have no invented zero total. |
 | latency_ms_all_attempts | Nearest-rank p50/p95 time from evaluator invocation of recognition to a result or error. Phone capture and upload time are excluded. |
-| usage_* | Input and output tokens reported by the provider. Missing usage on any response or error sets usage_complete false. Check provider records for actual charges, including possible charges after communication failures. |
+| usage_* | Input and output tokens reported by the provider. Missing usage on any response or error sets usage_complete false. |
 
 To repeat a baseline, use the saved dataset.json, pass the saved catalog with --data-dir and choose a new output directory. Results may vary across calls even with the same model version. Compare all cases, including errors, review frequency and results by occlusion.
 

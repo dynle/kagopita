@@ -5,6 +5,6 @@ export type Point = {x: number; y: number};
 export type Box = {left: number; right: number; top: number; bottom: number};
 export type Detection = {instance_id: string; product_id: string; name: string; unit_price_jpy: number; box: Box; polygon?: Point[]; geometry: 'contour' | 'box'; confidence: number};
 export type QuoteLine = {product_id: string; name: string; quantity: number; unit_price_jpy: number; subtotal_jpy: number};
-export type Quote = {items: QuoteLine[]; total_jpy: number; source: 'jev' | 'manual' | 'demo'; complete_estimate?: boolean; review_reasons?: string[]; detections?: Detection[]; localization_warnings?: string[]; model?: string; elapsed_ms?: number};
+export type Quote = {items: QuoteLine[]; total_jpy: number; source: 'openjev' | 'manual' | 'demo'; complete_estimate?: boolean; review_reasons?: string[]; detections?: Detection[]; localization_warnings?: string[]; model?: string; elapsed_ms?: number};
 export type Frame = {url: string; width: number; height: number};
 export type ImportPreview = {valid: boolean; token?: string; needs_photo?: number; counts?: {new: number; update: number; unchanged: number}; rows?: {action: 'new' | 'update' | 'unchanged'; before: ProductInput | null; after: ProductInput; needs_photo: boolean}[]; errors?: {row: number; message: string}[]};

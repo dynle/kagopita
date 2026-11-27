@@ -24,6 +24,14 @@ class RecognitionError(Exception):
 
 
 class JevClient:
+    max_products = MAX_PRODUCTS
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.api_key)
+
+    configuration_error = "Set TYPESAFE_API_KEY on the server."
+
     def __init__(self, api_key: str, model: str = "jev-1.14.0", transport=None, *, localize=False):
         self.api_key = api_key
         self.model = model
@@ -31,12 +39,12 @@ class JevClient:
         self.localize = localize
 
     def recognize(self, frame: bytes, products: list[Product], image_dir: Path) -> dict:
-        if not self.api_key:
-            raise RecognitionError("Set TYPESAFE_API_KEY on the server.")
+        if not self.configured:
+            raise RecognitionError(self.configuration_error)
         if not products:
             raise RecognitionError("Register product photos and prices first.")
-        if len(products) > MAX_PRODUCTS:
-            raise RecognitionError(f"This recognition trial supports up to {MAX_PRODUCTS} product types.")
+        if len(products) > self.max_products:
+            raise RecognitionError(f"This recognition trial supports up to {self.max_products} product types.")
         if any(not product.image_name or not (image_dir / product.image_name).is_file() for product in products):
             raise RecognitionError("Some products are missing reference photos. Add them in the catalog.")
         frame_ref = str(uuid4())

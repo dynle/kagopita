@@ -24,7 +24,7 @@ def photo():
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+    monkeypatch.setenv("KAGOPITA_OPENJEV_URL", "")
     return TestClient(create_app(tmp_path))
 
 
@@ -90,13 +90,13 @@ def test_export_escapes_formulas_preserves_leading_zero(client, photo):
     assert client.get("/api/products").json()[0]["name"] == "=HYPERLINK(1)"
 
 
-def test_no_key_does_not_fake_recognition(client, photo):
+def test_disabled_openjev_does_not_fake_recognition(client, photo):
     register(client, photo)
     assert client.get("/api/status").json()["recognition_configured"] is False
     for _ in range(2):
         result = client.post("/api/basket/recognize", files={"photo": ("basket.jpg", photo, "image/jpeg")})
         assert result.status_code == 503
-        assert "TYPESAFE_API_KEY" in result.json()["detail"]
+        assert "KAGOPITA_OPENJEV_URL" in result.json()["detail"]
         assert "total_jpy" not in result.json()
 
 
@@ -125,3 +125,57 @@ def test_ui_assets_served(client):
     assert any(path.endswith(".css") for path in assets)
     for path in assets:
         assert client.get(path).status_code == 200
+
+
+def test_openjev_capture_uses_local_json_api_and_catalog_price(tmp_path, photo, monkeypatch):
+    import base64
+    import json
+
+    import httpx
+
+    from jev.openjev import OpenJevClient
+
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        assert str(request.url) == "http://127.0.0.1:8080/v1/systemone"
+        assert "authorization" not in request.headers
+        body = json.loads(request.content)
+        assert body["model"] == "openjev-latest"
+        assert len(body["images"]) == 2
+        assert body["images"][0] != body["images"][1]
+        for image in body["images"]:
+            prefix, encoded = image.split(",", 1)
+            assert prefix == "data:image/jpeg;base64"
+            assert base64.b64decode(encoded, validate=True).startswith(b"\xff\xd8")
+        assert '"basket_photo": "image 1"' in body["state"]
+        assert '"reference": "image 2"' in body["state"]
+        assert "price_jpy" not in body["state"]
+        answers = {
+            key: {
+                "type": "choice",
+                "choice": choice,
+                "confidence": 1,
+                "probabilities": {option: float(option == choice) for option in question["criteria"]},
+            }
+            for key, question in body["questions"].items()
+            for choice in ["clear" if key == "visibility" else "2"]
+        }
+        return httpx.Response(200, json={"model": body["model"], "answers": answers})
+
+    provider = OpenJevClient("http://127.0.0.1:8080", transport=httpx.MockTransport(respond))
+    monkeypatch.setattr("web.app.openjev_from_env", lambda: provider)
+    with TestClient(create_app(tmp_path)) as client:
+        assert client.get("/api/status").json()["recognition_max_products"] == 7
+        assert register(client, photo).status_code == 201
+        output = io.BytesIO()
+        Image.new("RGB", (40, 30), "blue").save(output, "JPEG")
+        result = client.post("/api/basket/recognize", files={"photo": ("basket.jpg", output.getvalue(), "image/jpeg")})
+    assert result.status_code == 200
+    quote = result.json()
+    assert quote["source"] == "openjev"
+    assert quote["total_jpy"] == 396
+    assert quote["items"][0]["quantity"] == 2
+    assert quote["detections"] == []
+    assert len(requests) == 1
