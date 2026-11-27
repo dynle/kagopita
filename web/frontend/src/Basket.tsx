@@ -1,17 +1,17 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {KeyboardEvent} from 'react';
-import {api, errorMessage, yen} from './api';
+import {api, errorMessage, serverMessage, yen} from './api';
 import {Overlay} from './Overlay';
 import type {Frame, Product, Quote, RecognitionProvider} from './types';
 
 type Captured = Frame & {blob: Blob};
 async function canvasFrame(source: CanvasImageSource, width: number, height: number): Promise<Captured> {
-  if(!width || !height) throw new Error('The camera is not ready yet.');
+  if(!width || !height) throw new Error('カメラの準備中です。');
   const scale=Math.min(1,1280/Math.max(width,height));
   const canvas=document.createElement('canvas'); canvas.width=Math.round(width*scale); canvas.height=Math.round(height*scale);
-  const context=canvas.getContext('2d'); if(!context)throw new Error('Image processing is unavailable.');
+  const context=canvas.getContext('2d'); if(!context)throw new Error('画像を処理できません。');
   context.drawImage(source,0,0,canvas.width,canvas.height);
-  const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('Could not capture the frame.')),'image/jpeg',.85));
+  const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('撮影できませんでした。')),'image/jpeg',.85));
   return {blob,url:URL.createObjectURL(blob),width:canvas.width,height:canvas.height};
 }
 
@@ -45,14 +45,14 @@ export function Basket({
   const [quote,setQuote]=useState<Quote|null>(null), [error,setError]=useState('');
   const [quantities,setQuantities]=useState<Record<string,string>>({});
   const cameraUnavailable = !window.isSecureContext
-    ? 'Open this app over trusted HTTPS to use the live camera on a phone or tablet. You can still choose a photo.'
+    ? 'カメラにはHTTPS接続が必要です。写真は選べます。'
     : typeof navigator.mediaDevices?.getUserMedia !== 'function'
-      ? 'Live camera access is unavailable in this browser. Open the page in your device browser or choose a photo.'
+      ? 'このブラウザーではカメラを使えません。写真を選んでください。'
       : '';
   const missing=products.filter(p=>!p.photo_ready).length;
   const ready=configured && products.length>0 && products.length<=maxProducts && missing===0;
   const providerLabel=providerLabels[provider];
-  const reason=!configured?(providerReason ?? `${providerLabel} is unavailable. Enter quantities manually or choose another model.`):!products.length?'Register products in the catalog first.':products.length>maxProducts?`${providerLabel} supports up to ${maxProducts} product types.`:missing?`${missing} products need reference photos.`:'';
+  const reason=!configured?(serverMessage(providerReason, `${providerLabel}は利用できません。モデルを切り替えるか、数量を入力してください。`)):!products.length?'商品を登録してください。':products.length>maxProducts?`${providerLabel}は最大${maxProducts}種類までです。`:missing?`写真未登録：${missing}件`:'';
   const stopAuto=useCallback(()=>{autoRef.current=false;setAuto(false);if(timer.current)clearTimeout(timer.current);},[]);
   const invalidate=useCallback(()=>{generation.current++;request.current?.abort();setQuote(null);setError('');},[]);
   const stopCamera=useCallback(()=>{stopAuto();invalidate();media.current?.getTracks().forEach(track=>{track.onended=null;track.stop();});media.current=null;setCamera(false);setFullScreen(false);setFrame(null);if(video.current)video.current.srcObject=null;},[stopAuto,invalidate]);
@@ -125,12 +125,12 @@ export function Basket({
       }
       if(!mounted.current || token!==generation.current){stream.getTracks().forEach(t=>t.stop());return;}
       if (element) rememberVideoDimensions(element);
-      stream.getTracks().forEach(track=>{track.onended=()=>{stopCamera();setError('The camera disconnected.');};});
+      stream.getTracks().forEach(track=>{track.onended=()=>{stopCamera();setError('カメラの接続が切れました。');};});
       setCamera(true);
     } catch (error) {
       if (mounted.current && token === generation.current) {
         stopCamera();
-        setError(`Could not start the camera. ${errorMessage(error)}`);
+        setError(`カメラを起動できません。${errorMessage(error)}`);
       }
     }
     finally {if(mounted.current)setStarting(false);}
@@ -142,8 +142,8 @@ export function Basket({
     const controller=new AbortController();request.current=controller;
     let snapshot:Captured|undefined;
     try {
-      if(upload){if(upload.size>8*1024*1024)throw new Error('Choose an image of 8 MB or less.');const bitmap=await createImageBitmap(upload);try{snapshot=await canvasFrame(bitmap,bitmap.width,bitmap.height);}finally{bitmap.close();}}
-      else {if(!video.current)throw new Error('Turn on the camera first.');snapshot=await canvasFrame(video.current,video.current.videoWidth,video.current.videoHeight);}
+      if(upload){if(upload.size>8*1024*1024)throw new Error('写真は8 MB以下にしてください。');const bitmap=await createImageBitmap(upload);try{snapshot=await canvasFrame(bitmap,bitmap.width,bitmap.height);}finally{bitmap.close();}}
+      else {if(!video.current)throw new Error('カメラを起動してください。');snapshot=await canvasFrame(video.current,video.current.videoWidth,video.current.videoHeight);}
       if(!mounted.current||token!==generation.current){URL.revokeObjectURL(snapshot.url);return;}
       setFrame(snapshot);
       setFullScreen(false);
@@ -157,7 +157,7 @@ export function Basket({
     if(inflight.current)return;
     stopAuto();invalidate();setFrame(null);const token=generation.current;
     try {
-      const items=products.flatMap(p=>{const text=quantities[p.id]??'0';const n=Number(text);if(text.trim()===''||!Number.isInteger(n)||n<0||n>99)throw new Error('Enter a whole quantity from 0 to 99.');return n?[{product_id:p.id,quantity:n}]:[];});
+      const items=products.flatMap(p=>{const text=quantities[p.id]??'0';const n=Number(text);if(text.trim()===''||!Number.isInteger(n)||n<0||n>99)throw new Error('数量は0〜99の整数で入力してください。');return n?[{product_id:p.id,quantity:n}]:[];});
       inflight.current=true;setBusy(true);const controller=new AbortController();request.current=controller;
       const result=await api<Quote>('/api/basket/quote',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items}),signal:controller.signal});
       if(mounted.current&&token===generation.current)setQuote(result);
@@ -173,13 +173,16 @@ export function Basket({
     onProviderChange?.(next);
   }
 
-  const warnings=[...(quote?.review_reasons??[]),...(quote?.localization_warnings??[])];
+  const warnings = [
+    ...(quote?.review_reasons ?? []).map(message => serverMessage(message, '認識結果を確認してください。')),
+    ...(quote?.localization_warnings ?? []).map(message => serverMessage(message, '商品の位置を確認できません。')),
+  ];
   const aspect=frame?frame.width/frame.height:dimensions.width/dimensions.height;
-  const totalLabel=quote?.source==='manual'?'Manual total':quote?.complete_estimate===false?'Partial estimate':'Estimated total';
-  return <div className="checkout-grid"><section className="camera-card" aria-label="Camera and recognition results">
+  const totalLabel=quote?.source==='manual'?'手入力の合計':quote?.complete_estimate===false?'一部未確認':'合計（概算）';
+  return <div className="checkout-grid"><section className="camera-card" aria-label="カメラと認識結果">
     {onProviderChange && <div className="model-picker">
       <fieldset disabled={busy || starting}>
-        <legend>Recognition model</legend>
+        <legend>認識モデル</legend>
         <div className="model-options">
           {(Object.keys(providerLabels) as RecognitionProvider[]).map(model => (
             <label key={model}>
@@ -191,19 +194,19 @@ export function Basket({
         </div>
       </fieldset>
       <p className="camera-help">{provider === 'jev'
-        ? 'Sends photos to TypeSafe · API usage applies.'
-        : 'Processes photos on local device · No TypeSafe API usage.'}</p>
-      {!configured && refreshModels && <button type="button" className="text-button" onClick={refreshModels}>Refresh model status</button>}
+        ? '写真をTypeSafeに送信・API利用料あり'
+        : 'ローカル処理・API利用料なし'}</p>
+      {!configured && refreshModels && <button type="button" className="text-button" onClick={refreshModels}>状態を更新</button>}
     </div>}
-    <div className="camera-heading"><span className="camera-title">Basket camera</span><span className="scene-status">{frame?'Analyzed frame':camera?'● LIVE':'Camera idle'}</span></div>
+    <div className="camera-heading"><span className="camera-title">カメラ</span><span className="scene-status">{frame?'撮影結果':camera?'● ライブ':'待機中'}</span></div>
     <div className="camera-viewport" style={{aspectRatio:aspect}}>
       <div ref={sceneRef} tabIndex={-1}
         className={`scene${camera ? ' scene-with-shutter' : ''}${fullScreen ? ' scene-fullscreen' : ''}`}
         style={{aspectRatio:aspect}} role={fullScreen ? 'dialog' : undefined}
-        aria-modal={fullScreen || undefined} aria-label="Basket camera preview" onKeyDown={handleFullScreenKeys}>
+        aria-modal={fullScreen || undefined} aria-label="カメラプレビュー" onKeyDown={handleFullScreenKeys}>
         {fullScreen && (
           <button ref={minimizeRef} type="button" className="camera-minimize"
-            aria-label="Minimize camera" onClick={() => setFullScreen(false)}>
+            aria-label="カメラを縮小" onClick={() => setFullScreen(false)}>
             <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none"
               stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M4 4l6 6m0-5v5H5m15 10l-6-6m0 5v-5h5"/>
@@ -213,42 +216,42 @@ export function Basket({
         <video ref={video} className={`scene-media${camera ? '' : ' camera-inactive'}`} autoPlay muted playsInline
           aria-hidden="true" onLoadedMetadata={event => rememberVideoDimensions(event.currentTarget)}
           onResize={event => rememberVideoDimensions(event.currentTarget)}/>
-        {frame && <img className="scene-media" src={frame.url} alt="Basket frame used for recognition"/>}
-        {!fullScreen&&!camera&&!frame&&<div className="camera-empty"><span>⌑</span><h2>Point the camera at your basket</h2><p>Turn on the camera or choose a photo.</p></div>}
+        {frame && <img className="scene-media" src={frame.url} alt="撮影画像"/>}
+        {!fullScreen&&!camera&&!frame&&<div className="camera-empty"><span>⌑</span><h2>買い物かごを映してください</h2><p>カメラを起動するか、写真を選んでください。</p></div>}
         {quote&&(quote.detections?.length||quote.item_outlines?.length)?<Overlay detections={quote.detections??[]} outlines={quote.item_outlines}/>:null}
         {!fullScreen && <div className="camera-total" aria-live="polite"><span>{totalLabel}</span><strong data-testid="camera-total">{busy?'…':quote?yen(quote.total_jpy):'—'}</strong></div>}
         {fullScreen && !starting && (error || !ready) && (
           <p className="fullscreen-camera-note" role="status">{error || reason}</p>
         )}
         {camera && frame && !busy && (
-          <button type="button" className="camera-reset" aria-label="Reset to live camera" onClick={resetCapture}>
+          <button type="button" className="camera-reset" aria-label="ライブに戻る" onClick={resetCapture}>
             <span aria-hidden="true">↺</span>
           </button>
         )}
-        {camera && <button type="button" className="camera-shutter" aria-label="Capture and calculate"
+        {camera && <button type="button" className="camera-shutter" aria-label="撮影して計算"
           disabled={!ready || busy} onClick={() => { stopAuto(); void analyze(); }}>
           <span aria-hidden="true"/>
         </button>}
-        {fullScreen && starting && <div className="analyzing" role="status"><span className="spinner"/>Starting camera…</div>}
-        {busy&&<div className="analyzing"><span className="spinner"/>Analyzing</div>}
+        {fullScreen && starting && <div className="analyzing" role="status"><span className="spinner"/>カメラ起動中…</div>}
+        {busy&&<div className="analyzing"><span className="spinner"/>認識中</div>}
       </div>
     </div>
     <div className="camera-controls">
-      {!camera?<button className="secondary" disabled={starting||busy||!!cameraUnavailable} onClick={startCamera}>{starting?'Connecting…':'Start camera'}</button>:<button className="secondary" onClick={stopCamera}>Stop camera</button>}
+      {!camera?<button className="secondary" disabled={starting||busy||!!cameraUnavailable} onClick={startCamera}>{starting?'起動中…':'カメラ起動'}</button>:<button className="secondary" onClick={stopCamera}>カメラ停止</button>}
       {camera && !fullScreen && <button type="button" className="secondary"
-        disabled={busy || !!frame} onClick={openFullScreen}>Full screen</button>}
-      <label className={`upload-button ${!ready||busy?'disabled':''}`}>Choose photo<input type="file" accept="image/jpeg,image/png" capture="environment" disabled={!ready||busy} onChange={e=>{const f=e.target.files?.[0];e.target.value='';stopAuto();if(f)analyze(f);}}/></label>
+        disabled={busy || !!frame} onClick={openFullScreen}>全画面</button>}
+      <label className={`upload-button ${!ready||busy?'disabled':''}`}>写真を選ぶ<input type="file" accept="image/jpeg,image/png" capture="environment" disabled={!ready||busy} onChange={e=>{const f=e.target.files?.[0];e.target.value='';stopAuto();if(f)analyze(f);}}/></label>
     </div>
-    <div className="camera-options"><label><input type="checkbox" checked={auto} disabled={!ready||!camera||(busy&&!auto)} onChange={e=>{if(e.target.checked){autoRef.current=true;setAuto(true);analyze();}else stopAuto();}}/> Continuous analysis <small>3 seconds after each response</small></label></div>
-    <p className="camera-help">{reason||(provider==='jev'?'Analysis sends the captured frame and product reference photos to TypeSafe and incurs API usage.':'Analysis uses the captured frame and reference photos on the local OpenJev server.')}</p>
-    {quote?.item_outlines?.length ? <p className="camera-help">Estimated product outlines</p> : null}
-    {quote?.outline_notice && <p className="camera-help">{quote.outline_notice}</p>}
+    <div className="camera-options"><label><input type="checkbox" checked={auto} disabled={!ready||!camera||(busy&&!auto)} onChange={e=>{if(e.target.checked){autoRef.current=true;setAuto(true);analyze();}else stopAuto();}}/> 連続認識 <small>認識完了から3秒後に再撮影</small></label></div>
+    <p className="camera-help">{reason}</p>
+    {quote?.item_outlines?.length ? <p className="camera-help">商品の輪郭（推定）</p> : null}
+    {quote?.outline_notice && <p className="camera-help">{serverMessage(quote.outline_notice, '輪郭を表示できません。')}</p>}
     {cameraUnavailable&&<p className="camera-help">{cameraUnavailable}</p>}
     {error&&<p role="alert" className="notice error">{error}</p>}
-  </section><aside className="receipt-card"><p className="eyebrow">YOUR BASKET</p><div className="receipt-title"><h2>Basket details</h2><span>{quote?.items.reduce((sum,i)=>sum+i.quantity,0)??0} items</span></div>
-    {quote?<><div className="receipt-lines">{quote.items.length?quote.items.map(i=><div className="receipt-line" key={i.product_id}><div><strong>{i.name}</strong><small>{yen(i.unit_price_jpy)} × {i.quantity}</small></div><b>{yen(i.subtotal_jpy)}</b></div>):<p className="empty-note">No products detected. Check that the basket is empty.</p>}</div><div className="receipt-total"><span>{totalLabel}</span><strong>{yen(quote.total_jpy)}</strong><small>Tax included</small></div><p className="review-note">Verify the products and quantities before checkout.</p></>:<div className="receipt-empty"><span>▤</span><p>Capture your basket<br/>to see its contents here.</p></div>}
+  </section><aside className="receipt-card"><div className="receipt-title"><h2>商品明細</h2><span>{quote?.items.reduce((sum,i)=>sum+i.quantity,0)??0}点</span></div>
+    {quote?<><div className="receipt-lines">{quote.items.length?quote.items.map(i=><div className="receipt-line" key={i.product_id}><div><strong>{i.name}</strong><small>{yen(i.unit_price_jpy)} × {i.quantity}</small></div><b>{yen(i.subtotal_jpy)}</b></div>):<p className="empty-note">商品が見つかりません。かごを確認してください。</p>}</div><div className="receipt-total"><span>{totalLabel}</span><strong>{yen(quote.total_jpy)}</strong><small>税込</small></div><p className="review-note">商品と数量を確認してください。</p></>:<div className="receipt-empty"><span>▤</span><p>撮影すると明細が表示されます。</p></div>}
     {warnings.length>0&&<ul className="warnings">{warnings.map((w,i)=><li key={i}>{w}</li>)}</ul>}
-    {quote?.elapsed_ms!==undefined&&<p className="footnote">{quote.source === 'jev' || quote.source === 'openjev' ? providerLabels[quote.source] : quote.model} · Analysis {(quote.elapsed_ms/1000).toFixed(1)} s</p>}
-    <details className="manual"><summary>Enter quantities manually</summary>{products.length?products.map(p=><label className="quantity-row" key={p.id}><span>{p.name}<small>{yen(p.price_jpy)}</small></span><input aria-label={`${p.name} quantity`} type="number" min="0" max="99" step="1" value={quantities[p.id]??'0'} disabled={busy} onChange={e=>{stopAuto();invalidate();setQuantities(q=>({...q,[p.id]:e.target.value}));}}/></label>):<p className="footnote">Register products in the catalog first.</p>}<button className="secondary full" disabled={busy||!products.length} onClick={manualQuote}>Calculate from quantities</button></details>
+    {quote?.elapsed_ms!==undefined&&<p className="footnote">{quote.source === 'jev' || quote.source === 'openjev' ? providerLabels[quote.source] : quote.model} · {(quote.elapsed_ms/1000).toFixed(1)}秒</p>}
+    <details className="manual"><summary>数量を手入力</summary>{products.length?products.map(p=><label className="quantity-row" key={p.id}><span>{p.name}<small>{yen(p.price_jpy)}</small></span><input aria-label={`${p.name}の数量`} type="number" min="0" max="99" step="1" value={quantities[p.id]??'0'} disabled={busy} onChange={e=>{stopAuto();invalidate();setQuantities(q=>({...q,[p.id]:e.target.value}));}}/></label>):<p className="footnote">商品を登録してください。</p>}<button className="secondary full" disabled={busy||!products.length} onClick={manualQuote}>合計を計算</button></details>
   </aside></div>;
 }

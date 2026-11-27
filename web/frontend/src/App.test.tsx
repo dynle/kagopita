@@ -36,43 +36,43 @@ describe('basket UI',()=>{
     });
     vi.stubGlobal('fetch', fetch);
     render(<Basket products={[product]} configured provider="jev" />);
-    expect(screen.queryByRole('button', {name:'Capture and calculate'})).toBeNull();
-    fireEvent.click(screen.getByRole('button', {name:'Start camera'}));
-    const loadingPreview = screen.getByRole('dialog', {name:'Basket camera preview'});
-    expect(loadingPreview.textContent).toContain('Starting camera');
-    expect(screen.queryByText('Point the camera at your basket')).toBeNull();
+    expect(screen.queryByRole('button', {name:'撮影して計算'})).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name:'カメラ起動'}));
+    const loadingPreview = screen.getByRole('dialog', {name:'カメラプレビュー'});
+    expect(loadingPreview.textContent).toContain('カメラ起動中');
+    expect(screen.queryByText('買い物かごを映してください')).toBeNull();
     await act(async () => connect(stream));
-    const shutter = await screen.findByRole('button', {name:'Capture and calculate'});
+    const shutter = await screen.findByRole('button', {name:'撮影して計算'});
     const scene = shutter.closest<HTMLElement>('.scene')!;
     const initialAspectRatio = scene.style.aspectRatio;
     expect(parseFloat(initialAspectRatio)).toBeCloseTo(1280 / 720);
-    expect(screen.getByRole('dialog', {name:'Basket camera preview'})).toBe(scene);
+    expect(screen.getByRole('dialog', {name:'カメラプレビュー'})).toBe(scene);
     expect(document.documentElement.style.overflow).toBe('hidden');
-    fireEvent.click(screen.getByRole('button', {name:'Minimize camera'}));
+    fireEvent.click(screen.getByRole('button', {name:'カメラを縮小'}));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.documentElement.style.overflow).toBe('');
     expect(fetch).not.toHaveBeenCalled();
     expect(getUserMedia).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', {name:'Full screen'}));
+    fireEvent.click(screen.getByRole('button', {name:'全画面'}));
     expect(screen.getByRole('dialog')).toBe(scene);
     fireEvent.click(shutter);
     await waitFor(() => expect(screen.getByTestId('camera-total').textContent).toBe(yen(198)));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.documentElement.style.overflow).toBe('');
 
-    const reset = screen.getByRole('button', {name:'Reset to live camera'});
+    const reset = screen.getByRole('button', {name:'ライブに戻る'});
     expect(reset.closest('.scene')).toBe(scene);
     fireEvent.click(reset);
     expect(screen.getByTestId('camera-total').textContent).toBe('—');
-    expect(screen.queryByAltText('Basket frame used for recognition')).toBeNull();
+    expect(screen.queryByAltText('撮影画像')).toBeNull();
     expect(getUserMedia).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', {name:'Stop camera'}));
+    fireEvent.click(screen.getByRole('button', {name:'カメラ停止'}));
     videoWidth = 0;
     videoHeight = 0;
-    fireEvent.click(screen.getByRole('button', {name:'Start camera'}));
-    await screen.findByRole('button', {name:'Stop camera'});
+    fireEvent.click(screen.getByRole('button', {name:'カメラ起動'}));
+    await screen.findByRole('button', {name:'カメラ停止'});
     expect(scene.style.aspectRatio).toBe(initialAspectRatio);
 
   });
@@ -86,30 +86,30 @@ describe('basket UI',()=>{
       recognition_provider: 'jev',
       recognition_models: {
         jev: {available:true, max_products:20},
-        openjev: {available:false, reason:'Local OpenJev is offline.', max_products:7},
+        openjev: {available:false, reason:'Local OpenJev is offline. Start the model server and refresh model status.', max_products:7},
       },
     };
     vi.stubGlobal('fetch', vi.fn(async (path: string) => response(path === '/api/status' ? status : [product])));
     const first = render(<App />);
-    await screen.findByText('TypeSafe Jev configured');
+    await screen.findByText('TypeSafe Jev · 利用可');
     const jev = screen.getByRole<HTMLInputElement>('radio', {name:'TypeSafe Jev'});
     expect(jev.checked).toBe(true);
     fireEvent.click(screen.getByRole('radio', {name:'Local OpenJev'}));
-    expect(screen.getByText('Local OpenJev is offline.')).toBeTruthy();
-    expect(screen.getByLabelText<HTMLInputElement>('Choose photo').disabled).toBe(true);
+    expect(screen.getByText('Local OpenJevを起動し、状態を更新してください。')).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('写真を選ぶ').disabled).toBe(true);
     first.unmount();
     render(<App />);
-    await screen.findByText('Local OpenJev is offline.');
+    await screen.findByText('Local OpenJevを起動し、状態を更新してください。');
     expect(screen.getByRole<HTMLInputElement>('radio', {name:'Local OpenJev'}).checked).toBe(true);
   });
   it('renders zero as a number and invalidates a manual quote after an edit',async()=>{
     vi.stubGlobal('fetch',vi.fn(async()=>response({source:'manual',total_jpy:0,items:[]})));
     render(<Basket products={[product]} configured={false}/>);
-    fireEvent.click(screen.getByRole('button',{name:'Calculate from quantities'}));
+    fireEvent.click(screen.getByRole('button',{name:'合計を計算'}));
     await waitFor(()=>expect(screen.getByTestId('camera-total').textContent).toBe(yen(0)));
-    fireEvent.change(screen.getByLabelText('Milk quantity'),{target:{value:'2'}});
+    fireEvent.change(screen.getByLabelText('Milkの数量'),{target:{value:'2'}});
     expect(screen.getByTestId('camera-total').textContent).toBe('—');
-    expect(screen.queryByLabelText('Product recognition overlay')).toBeNull();
+    expect(screen.queryByLabelText('商品の認識位置')).toBeNull();
   });
   it('does not relabel an incomplete amount as a complete total',async()=>{
     vi.stubGlobal('createImageBitmap',vi.fn(async()=>({width:640,height:480,close:vi.fn()})));
@@ -117,13 +117,14 @@ describe('basket UI',()=>{
     vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(cb=>cb(new Blob(['image'],{type:'image/jpeg'})));
     vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:test-frame');
     vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
-    const quote:Quote={source:'openjev',total_jpy:198,items:[],complete_estimate:false,review_reasons:['Verify the quantity'],detections:[]};
+    const quote:Quote={source:'openjev',total_jpy:198,items:[],complete_estimate:false,review_reasons:['Milk: Verify the quantity manually.'],detections:[]};
     vi.stubGlobal('fetch',vi.fn(async()=>response(quote)));
     render(<Basket products={[product]} configured/>);
-    fireEvent.change(screen.getByLabelText('Choose photo'),{target:{files:[new File(['data'],'basket.jpg',{type:'image/jpeg'})]}});
+    fireEvent.change(screen.getByLabelText('写真を選ぶ'),{target:{files:[new File(['data'],'basket.jpg',{type:'image/jpeg'})]}});
     await waitFor(()=>expect(screen.getByTestId('camera-total').textContent).toBe(yen(198)));
-    expect(screen.getAllByText('Partial estimate')).toHaveLength(2);
-    expect(screen.getByAltText('Basket frame used for recognition')).toBeTruthy();
+    expect(screen.getAllByText('一部未確認')).toHaveLength(2);
+    expect(screen.getByText('Milk：数量を確認してください。')).toBeTruthy();
+    expect(screen.getByAltText('撮影画像')).toBeTruthy();
   });
   it('discards a late response after leaving the camera',async()=>{
     vi.stubGlobal('createImageBitmap',vi.fn(async()=>({width:640,height:480,close:vi.fn()})));
@@ -134,7 +135,7 @@ describe('basket UI',()=>{
     let finish!:(r:Response)=>void;
     const fetch=vi.fn(()=>new Promise<Response>(resolve=>{finish=resolve;}));vi.stubGlobal('fetch',fetch);
     const {rerender}=render(<Basket key="live" products={[product]} configured/>);
-    fireEvent.change(screen.getByLabelText('Choose photo'),{target:{files:[new File(['data'],'basket.jpg',{type:'image/jpeg'})]}});
+    fireEvent.change(screen.getByLabelText('写真を選ぶ'),{target:{files:[new File(['data'],'basket.jpg',{type:'image/jpeg'})]}});
     await waitFor(()=>expect(fetch).toHaveBeenCalledTimes(1));
     rerender(<Basket key="different" products={[]} configured={false}/>);
     await act(async()=>finish(response({source:'openjev',total_jpy:999,items:[],detections:[]})));
@@ -172,6 +173,6 @@ describe('normalized geometry',()=>{
   it('distinguishes a bounding box fallback from a contour',()=>{
     const {container}=render(<Overlay detections={[{...sampleDetection,geometry:'box',polygon:undefined}]}/>);
     expect(container.querySelector('.box-fallback')).toBeTruthy();
-    expect(screen.getByText('Estimated bounds')).toBeTruthy();
+    expect(screen.getByText('推定範囲')).toBeTruthy();
   });
 });

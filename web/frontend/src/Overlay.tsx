@@ -23,7 +23,7 @@ export function Overlay({detections, outlines = []}: {detections: Detection[]; o
     fill: 'transparent',
   });
   const coordinates = (points: Point[]) => points.map(p => `${p.x * 1000},${p.y * 1000}`).join(' ');
-  return <div className="detection-layer" aria-label="Product recognition overlay">
+  return <div className="detection-layer" aria-label="商品の認識位置">
     <svg className="contours" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
       {visible.map((d, index) => d.geometry === 'contour' && d.polygon
         ? <polygon key={d.instance_id} points={coordinates(d.polygon)} style={color(index)} />
@@ -34,7 +34,7 @@ export function Overlay({detections, outlines = []}: {detections: Detection[]; o
     </svg>
     {visible.map(d => <div key={d.instance_id} className="detection-label" style={{left: `${Math.min(.54, Math.max(.02,d.box.left))*100}%`, top:`clamp(6px, calc(${d.box.top*100}% - 42px), calc(100% - 46px))`}}>
       <span title={d.name}>{d.name}</span><strong>{yen(d.unit_price_jpy)}</strong>
-      {d.geometry === 'box' && <small>Estimated bounds</small>}
+      {d.geometry === 'box' && <small>推定範囲</small>}
     </div>)}
   </div>;
 }

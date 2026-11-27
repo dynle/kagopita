@@ -53,19 +53,19 @@ export function App() {
     setError('');
     void refresh().catch(e => setError(errorMessage(e)));
   };
-  return <><header className="topbar"><a className="brand" href="/" aria-label="Kagopita home"><span className="brand-mark">▤</span><span>Kagopita</span></a><span className="store-tag">LOCAL PROTOTYPE</span></header>
-    <main><div className="page-heading"><div><h1>{page==='basket'?'Your basket at a glance':'Your store catalog'}</h1><p>{page==='basket'?'View the products in your basket and their estimated total.':'Register products and manage their details and photos.'}</p></div><span className="device-note">For desktop and mobile.</span></div>
-      <nav className="tabs" aria-label="Choose a task"><button aria-pressed={page==='basket'} onClick={()=>setPage('basket')}>Check basket</button><button aria-pressed={page==='catalog'} onClick={()=>setPage('catalog')}>Product catalog <span>{products.length}</span></button></nav>
-      {error&&<p className="notice error" role="alert">Server connection: {error} <button onClick={refreshStatus}>Retry</button></p>}
+  return <><header className="topbar"><a className="brand" href="/" aria-label="カゴピタ ホーム"><span className="brand-mark">▤</span><span>カゴピタ</span></a><span className="store-tag">LOCAL PROTOTYPE</span></header>
+    <main><div className="page-heading"><div><h1>{page==='basket'?'お会計':'商品マスター'}</h1></div></div>
+      <nav className="tabs" aria-label="画面切替"><button aria-pressed={page==='basket'} onClick={()=>setPage('basket')}>お会計</button><button aria-pressed={page==='catalog'} onClick={()=>setPage('catalog')}>商品マスター <span>{products.length}</span></button></nav>
+      {error&&<p className="notice error" role="alert">{error} <button onClick={refreshStatus}>再試行</button></p>}
       {page === 'basket' ? <>
         <div className="mode-bar" role="status">
           <div><span className={`status-dot ${configured ? 'online' : ''}`}/>
-            {configured ? `${providerLabel} configured` : `${providerLabel} unavailable`}
+            {configured ? `${providerLabel} · 利用可` : `${providerLabel} · 利用不可`}
           </div>
         </div>
         <Basket products={products} configured={configured} maxProducts={availability?.max_products}
           provider={provider} providerReason={availability?.reason} onProviderChange={selectModel} refreshModels={refreshStatus}/>
       </> : <Catalog products={products} refresh={refresh}/>}
-      <footer><span>Kagopita</span><span>JPY · Tax included · Review before checkout</span></footer>
+      <footer><span>カゴピタ</span><span>税込・会計前に確認</span></footer>
     </main></>;
 }
