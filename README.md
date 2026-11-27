@@ -2,7 +2,7 @@
 
 Kagopita uses a camera to estimate which products are in a shopping basket and how many units it contains. It calculates the estimated total using prices from the store’s product master.
 
-The local prototype supports product and photo registration, CSV import and export, manual quantity entry, and repeated camera capture using a local OpenJev server. Live recognition accuracy and physical phone cameras still need testing. Payment and production authentication are outside the current implementation. See the [development plan](docs/development-plan.md) for the research questions and acceptance criteria.
+The local prototype supports product and photo registration, CSV import and export, manual quantity entry, and repeated camera capture using TypeSafe Jev or a local OpenJev server. Live recognition accuracy and physical phone cameras still need testing. Payment and production authentication are outside the current implementation. See the [development plan](docs/development-plan.md) for the research questions and acceptance criteria.
 
 ## Project structure
 
@@ -37,9 +37,9 @@ python -m uvicorn web.app:create_app --factory --reload --env-file .env --host 1
 
 Open the [app](http://127.0.0.1:8000) to register products and enter quantities manually. FastAPI also serves [interactive API documentation](http://127.0.0.1:8000/docs). For frontend development, keep the backend on port 8000 and run `npm run dev --prefix web/frontend`. Vite serves the app locally on port 5173 and proxies API requests to the backend.
 
-### Camera and demo
+### Camera controls
 
-Use the demo button above the camera, then the button below the sample basket to display three products, outlines, names, prices and a ¥574 total. The illustration and coordinates are fixed. The demo runs without a key or API calls and clears its results when you return to camera mode.
+Open **Check basket**, pick the recognition model, and select **Start camera**. Tap the white shutter button in the camera preview to capture and calculate. **Choose photo** accepts an existing image.
 
 ### Start OpenJev on an Apple Silicon Mac
 
@@ -62,27 +62,53 @@ Keep OpenJev running on loopback port 8080. In another terminal, check that the 
 1. Open **Product catalog** and register three to five products, each with its own reference photo. Use a unique 8- or 13-digit JAN and a known tax-inclusive yen price. Alternatively import the five-field CSV and attach the missing photos afterward.
 2. The first save or applied import creates `database/data/products.csv` automatically. Product photos are saved under `database/data/images/`. For a separate pilot catalog, set `KAGOPITA_DATA_DIR=database/data/pilot` before starting the server. Both paths stay outside Git.
 3. Open **Check basket**. Enter two units of a ¥198 product and use **Calculate from quantities**. Confirm that the total is ¥396.
-4. Photograph those two units with both packages visible. Use **Choose photo** or **Start camera** followed by **Capture and calculate**. Compare the detected quantity, ¥396 expected total and any review notices. Then try one unit, an empty basket and two different products.
+4. Photograph those two units with both packages visible. Use **Choose photo** or **Start camera** followed by the white shutter button. Compare the detected quantity, ¥396 expected total and any review notices. Then try one unit, an empty basket and two different products.
 5. When the still-image cases work, enable **Continuous analysis** and add or remove an item. Each result replaces the previous estimate. The next frame is captured three seconds after the last response. This flow samples the camera and analyzes one still frame per request.
 
-The backend sends the frame and reference photos only to the local OpenJev server. The analyzed frame shows the total, and the receipt lists product names, quantities and prices. OpenJev's count flow uses one request per frame. The simulated demo continues to show sample outlines.
+The backend sends the frame and reference photos only to the local OpenJev server. The analyzed frame shows the total, and the receipt lists product names, quantities and prices. OpenJev's count flow uses one request per frame. For separated products against a plain, evenly lit background, the app estimates silhouettes from the captured image and draws each in a different random color. It shows outlines when recognition reports a complete estimate and the number of visible regions matches the estimated unit count. The estimates carry no SKU assignment and do not affect pricing. Overlaps, busy backgrounds and objects cut off by the frame can suppress the overlay.
 
-### Phones
+Kagopita sends `"samples": 1` to OpenJev by default to skip its automatic rereads. To make the setting explicit, add `KAGOPITA_OPENJEV_SAMPLES=1` to Kagopita's `.env` and restart Kagopita. Set it to `auto` to compare against OpenJev's default behavior. The OpenJev server itself can stay running.
 
-On a phone, localhost refers to the phone itself. To access the computer’s server on a trusted network, bind it with `--host 0.0.0.0` and use the computer’s LAN address. Other devices on that network can then modify products and use the API. Keep this prototype off the public internet.
+### Compare with hosted TypeSafe Jev
 
-Live camera access requires HTTPS or localhost. On a plain HTTP LAN address, use the photo input or configure HTTPS with a certificate the phone trusts. JPEG and PNG are supported. Convert HEIC images before uploading. When using an HTTPS proxy, ensure the browser and server see matching origins. See [MDN camera access](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
+Choose **TypeSafe Jev** or **Local OpenJev** beside the capture controls. The browser remembers its choice. New browsers use the server default, which is TypeSafe Jev unless `KAGOPITA_RECOGNIZER` overrides it. Configure `TYPESAFE_API_KEY` in the local `.env` for hosted recognition, or start the local OpenJev service for local recognition. Use **Refresh model status** after starting OpenJev. Hosted Jev sends the basket and reference photos to TypeSafe and incurs API usage. The evaluation CLI uses local OpenJev.
+
+Set `KAGOPITA_JEV_OUTLINES=0` for a single count request when comparing latency with OpenJev. Use the same photos and catalog across both providers. Set it to `1` to enable an additional location request for confident positive counts. The app refines Jev's rectangular boxes into estimated contours where possible and displays dashed bounds otherwise. Ambiguous locations may be omitted. See [TypeSafe Box](https://docs.typesafe.ai/primitives/box).
+
+### Live camera on a phone or tablet
+
+Run this only on a trusted Wi-Fi network. The prototype has no user authentication and other devices on the network can reach the app.
+
+1. Connect the Mac and the test device to the same Wi-Fi. On the Mac, find the IPv4 address in **System Settings → Wi-Fi → Details → TCP/IP**.
+2. Install mkcert with `brew install mkcert`. From the Kagopita root, build the frontend and run the HTTPS launcher. Replace the example IP with your Mac's Wi-Fi address.
+
+   ```sh
+   npm run build --prefix web/frontend
+   bash scripts/mobile-https.sh 192.168.1.23
+   ```
+
+3. Transfer **only** the generated public certificate `.local-tls/Kagopita-Local-CA.cer` to the test device, for example by AirDrop. Keep the CA private key and server key on the Mac. The launcher uses a Kagopita-specific local CA and leaves the Mac's trust store alone.
+4. On **iPhone/iPad**, open the certificate, install the downloaded profile under **Settings → General → VPN & Device Management**, then enable full trust for that certificate under **Settings → General → About → Certificate Trust Settings**. See [Apple's certificate trust instructions](https://support.apple.com/en-us/102390). On **Android**, install the file as a **CA certificate** in system security settings. The menu location varies by device and managed-device policy.
+5. Open the printed `https://<Mac-IP>:8443` address in Safari or Chrome. The connection must be trusted without a certificate warning. Open **Check basket → Start camera** and grant access. With OpenJev running and one to seven products with reference photos registered, tap the white shutter button.
+
+The desktop app can continue to use `http://127.0.0.1:8000` and OpenJev stays on `http://127.0.0.1:8080`. The HTTPS server serves both the web app and its API on port 8443. Stop the desktop server before editing the same catalog on mobile, or give the HTTPS session a separate catalog with `KAGOPITA_DATA_DIR=database/data/mobile bash scripts/mobile-https.sh 192.168.1.23`. The CSV store is designed for one writing process per catalog.
+
+If the Wi-Fi address changes, restart the launcher with the new address. It issues a certificate for the new IP using the same CA. If the page loads but the camera does not start, check browser and operating-system camera permissions. On plain HTTP, use **Choose photo**. See [browser camera access requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
 
 ## Product master
 
-| POS field | API or CSV field | Rules |
+| CSV header | Field | Rules |
 |---|---|---|
-| JAN商品コード | `jan_code` | Unique string of 8 or 13 digits. Preserve leading zeros. |
-| 商品名 | `name` | Required, up to 120 characters. |
-| 販売価格 | `price_jpy` | Required, nonnegative integer in yen. |
-| 税区分 | `tax_category` | standard, reduced or exempt. |
-| 部門・カテゴリー | `category` | Required, up to 80 characters. Enter text or choose a suggestion. |
-| Product photo | `image_name` | Required for manual registration. CSV imports can leave it empty. JPEG or PNG up to 8 MB. |
+| `ID` | Record ID | Generated at registration. |
+| `ITEM_JAN_CODE` | 商品JANコード | Unique string of 8 or 13 digits. Preserve leading zeros. |
+| `ITEM_NAME` | 商品名称 | Required, up to 120 characters. |
+| `UNIT_PRICE` | 単価 | Required, nonnegative integer in yen. |
+| `TAX_CATEGORY` | 税区分 | standard, reduced or exempt. |
+| `ITEM_CATEGORY` | 部門・カテゴリー | Required, up to 80 characters. |
+| `ITEM_IMAGE` | イメージ名称 | Stored filename. Upload a JPEG or PNG up to 8 MB. CSV imports can leave it empty. |
+| `CREATED_AT` | Creation time | Generated at registration. |
+
+On startup the app migrates a legacy product CSV to these headers and keeps the original file under `database/data/backups/`. Product IDs, JANs, photos and timestamps are preserved.
 
 The catalog also stores an internal ID and creation time. JAN validation checks digits and length only. Department and category share one field pending confirmation of the POS schema.
 
@@ -96,7 +122,7 @@ Prices are provisionally treated as tax-inclusive. The description 会計時の�
 4. Apply the reviewed changes. Matching JANs retain their ID, creation time and photo. Products absent from the file remain in the catalog. An invalid row blocks the entire import.
 5. Filter for missing photos and attach them individually. Existing photos can also be replaced. Products without photos support manual pricing. Camera recognition requires reference photos for the full experimental catalog.
 
-Use the five Japanese headers above or their API names. Extra and duplicate columns are rejected. Tax values must be 標準税率, 軽減税率, 非課税 or the corresponding API values. Explicitly map POS-specific values such as 1, 2 or 8% before import. Enter prices as whole yen without symbols, separators or decimals. Keep JANs as text.
+Use the five headers in the template. Older Japanese and API field names are also accepted. Extra and duplicate columns are rejected. Tax values must be 標準税率, 軽減税率, 非課税 or the corresponding API values. Explicitly map POS-specific values such as 1, 2 or 8% before import. Enter prices as whole yen without symbols, separators or decimals. Keep JANs as text.
 
 The server holds up to eight previews for ten minutes. Restarting clears them. Changes to any catalog entry or photo invalidate an older preview. Importing the same values again leaves matching entries unchanged.
 
@@ -132,7 +158,7 @@ npm test --prefix web/frontend
 pytest -q
 ```
 
-Tests use temporary storage and mock HTTP responses without paid API calls. On November 19, 2026, 83 Python tests and seven React tests passed, along with TypeScript checks and the Vite build. Coverage includes demo totals and outlines, partial estimates, stale responses after mode changes, location validation and contour extraction from a synthetic image. The local server and built assets were checked. Browser visual review and physical phone testing remain pending. Starlette’s test client emitted an httpx deprecation warning.
+Tests use temporary storage and mock HTTP responses without paid API calls. On November 19, 2026, 83 Python tests and seven React tests passed, along with TypeScript checks and the Vite build. Coverage includes partial estimates, stale responses after mode changes, location validation and contour extraction from a synthetic image. The local server and built assets were checked. Browser visual review and physical phone testing remain pending. Starlette’s test client emitted an httpx deprecation warning.
 
 The dependency audit at that time reported six high-severity development-tool entries related to picomatch, including dependent packages. Version 4.0.7 was then the latest published version and still affected. Recheck the Vite/Vitest toolchain when a fix is available.
 
