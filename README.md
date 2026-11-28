@@ -85,6 +85,20 @@ Set `KAGOPITA_JEV_OUTLINES=0` for a single count request when comparing latency 
 
 Run this only on a trusted Wi-Fi network. Other devices on the network can reach the sign-in page.
 
+After the one-time setup below, run `python3 run_local.py` from the project
+root. The launcher starts HTTPS in the current terminal. Answer `y` to also
+start OpenJev in a split pane beside the current Herdr or VS Code terminal.
+Answer `n` or press Enter to start only the web app. The default Wi-Fi IP is
+`192.168.1.5`. Pass a different IP with `python3 run_local.py <Mac-Wi-Fi-IP>`
+when the address changes. Stop each server with Ctrl+C in its own terminal.
+
+For VS Code, open the Kagopita folder and install the local terminal extension
+once. Package it from the project root with
+`(cd scripts/vscode-terminal && npx --yes @vscode/vsce package --no-dependencies --out /tmp/kagopita-local-terminal.vsix)`
+and select **Extensions → Install from VSIX**. If VS Code prompts you to
+reload, reload the window once. The launcher also works in an existing
+integrated terminal.
+
 1. Connect the Mac and the test device to the same Wi-Fi. On the Mac, find the IPv4 address in **System Settings → Wi-Fi → Details → TCP/IP**.
 2. Install mkcert with `brew install mkcert`. From the Kagopita root, build the frontend and run the HTTPS launcher. Replace the example IP with your Mac's Wi-Fi address.
 
