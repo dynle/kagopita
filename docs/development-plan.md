@@ -6,7 +6,7 @@ Baseline date: November 18, 2026. The five challenges below define the prototype
 
 Estimate the contents and quantities of a shopping basket from an overhead camera and calculate the amount using the store’s product master. Jev is a paid API. The product registration and review interface prioritizes mobile web access. Camera hardware remains undecided. Python dependencies use a virtual environment, with separate jev, web and database directories.
 
-The required master fields are JAN商品コード, 商品名, 販売価格, 税区分 and 部門・カテゴリー. A Jev account and key are pending. Treat 販売価格 as tax-inclusive provisionally and verify the POS definition of 税込・税抜 or reconcile against a receipt. The description 会計時の金額計算 alone does not settle the question. Payment and writes to the POS require separate scoping.
+The required master fields are JAN商品コード, 商品名, 販売価格, 税区分 and 部門・カテゴリー. Treat 販売価格 as tax-inclusive provisionally and verify the POS definition of 税込・税抜 or reconcile against a receipt. The description 会計時の金額計算 alone does not settle the question. Payment and writes to the POS require separate scoping.
 
 ## 1. Measure occlusion first
 
@@ -69,16 +69,9 @@ Break down results by occlusion and record capture-to-result p50/p95 latency, AP
 
 The still-image evaluator validates data offline and compares live SKU counts and totals with human annotations. It saves scenario results, error-inclusive accuracy, review signals, latency and reported tokens. Box/track ground truth and one-to-one SKU confusion assignments need separate evaluation. See the [evaluation guide](evaluation.md).
 
-## Implementation and outstanding work
+## Implementation status
 
-On the OpenJev feature branch, the web app and evaluation CLI use the local OpenJev System One API. The pilot supports seven reference products plus one basket image per request. The web app shows the estimated total and receipt details for each analyzed frame. Physical outlines and tracking require a separate location source. Start with three to five products and follow the [local testing instructions](../README.md#create-a-test-catalog-and-check-the-total).
-
-
-The prototype includes virtual environment dependencies, the three project directories, all five product fields, photo registration and replacement, CSV storage and export, import previews and backups, stale-preview protection, manual totals, a multipart Jev adapter and per-frame replacement.
-
-On November 19, 2026 the frontend moved to responsive React, TypeScript and Vite. It overlays the total, names, prices and candidate outlines on the analyzed frame and provides a key-free demo. Component tests and builds passed. Desktop browser appearance, phone cameras and physical recognition still need validation. The web flow can make one additional localization call after counting. The count-only CLI makes one request and cannot measure the web flow’s contour quality, full latency or cost.
-
-Store-specific POS integration, barcode scans, POS image reuse, physical instance deduplication and tracking, discounts, cloud storage, production authentication and payments remain open.
+See [PROGRESS.md](PROGRESS.md) for the current baseline, verification, and open work.
 
 ## References
 

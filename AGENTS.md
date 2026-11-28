@@ -13,6 +13,11 @@ Kagopita (カゴピタ) is a Japanese basket-checkout app. React + TypeScript + 
 
 Read the relevant nested guide before editing. For UI-only work, use frontend API types first. Open backend or provider code only if the behavior crosses that boundary.
 
+## Feature handoff
+
+- Before switching to a distinct feature, update `docs/PROGRESS.md` in the current chat. Record status, key decisions, changed files and their purposes, remaining work, and what the next chat needs. Link to existing documentation for details.
+- Start a separate chat for the new feature with: `Read docs/PROGRESS.md and the relevant AGENTS.md, then work on <feature>.` Keep related work for the same feature in its current chat.
+
 ## Project rules
 
 - Follow the global MCP guide. Use CodeGraph or Serena for targeted navigation, and Context7 only for a relevant library question. Use `rg` for simple lookups.
