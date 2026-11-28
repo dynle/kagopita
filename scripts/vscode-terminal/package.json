@@ -1,0 +1,15 @@
+{
+  "name": "kagopita-local-terminal",
+  "displayName": "Kagopita Local Terminal",
+  "description": "Opens OpenJev beside the Kagopita launcher in the integrated terminal.",
+  "publisher": "kagopita-local",
+  "version": "0.0.2",
+  "engines": { "vscode": "^1.85.0" },
+  "activationEvents": ["workspaceContains:run_local.py"],
+  "main": "./extension.js",
+  "files": ["extension.js"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": false
+  }
+}
