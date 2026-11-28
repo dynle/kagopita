@@ -22,7 +22,17 @@ Application baseline on November 28, 2026: `main` at `a37c432` (member login and
 
 ## Remaining work and resumption
 
-- Build a labeled basket dataset and measure item counts, total accuracy, and latency across empty, stacked, repeated, similar, and unknown products. Use the [evaluation guide](evaluation.md) and [acceptance criteria](development-plan.md#phases-and-acceptance-criteria). The local count evaluator does not measure the full browser flow or outline quality.
-- Store-specific POS/JAN lookup, reference photo reuse, physical unit deduplication across frames, and discount labels remain open. See the [development plan](development-plan.md) for the experiments and criteria.
+### Checkout challenges
+
+1. **Stacked products.** Early Jev testing looked promising when products remained at least partly visible from above. Measure recognition by degree of overlap, including cases with a fully hidden item.
+2. **Duplicate detections.** During development, check that one physical item is counted once within a frame and that repeat captures do not add it again. Verify that two units of the same product still count as two.
+3. **Similar packaging.** During development, measure how often visually similar products are confused with one another.
+4. **Catalog onboarding.** Photographing every product would make initial setup time-consuming. Use the scanned barcode's JAN as a lookup key in the store's POS product master. Import the name, price, and existing photo when available. Take new photos for products without a usable reference image.
+5. **Discount stickers.** Handling is undecided. Check how stores apply Japanese discount stickers and replacement barcodes, and how to apply the discount to the correct unit.
+6. **Supermarket prepared foods (お惣菜).** The pricing source is undecided. Check how the store encodes or displays the selling price on each package.
+
+### Validation and launch
+
+- Build a labeled basket dataset to measure item counts, total accuracy, and latency. Use the [evaluation guide](evaluation.md) and [acceptance criteria](development-plan.md#phases-and-acceptance-criteria). The local count evaluator does not measure the full browser flow or outline quality.
 - Before public deployment, resolve persistent storage, production authentication, and access to Local OpenJev. Payments and points accrual/redemption are still unimplemented.
 - Follow the [local setup](../README.md#run-locally) and the nearest `AGENTS.md` for the next feature. Start with a small test catalog and keep private images and runtime data local.
