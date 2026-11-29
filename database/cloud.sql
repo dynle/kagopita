@@ -1,4 +1,11 @@
-create schema if not exists kagopita;
+-- A provisioned schema lets the app role initialize tables without database-wide CREATE.
+do $$
+begin
+    if to_regnamespace('kagopita') is null then
+        create schema if not exists kagopita;
+    end if;
+end
+$$;
 revoke all on schema kagopita from public;
 
 create table if not exists kagopita.products (
