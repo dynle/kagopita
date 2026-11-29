@@ -16,7 +16,8 @@
   border: 1px solid var(--border); border-radius: 8px; text-align: center; cursor: pointer; }
 .model-options input:checked + span { background: #e3f1e9; color: #125237; border-color: #17694c; font-weight: 700; }
 .model-options input:focus-visible + span { outline: 2px solid #17694c; outline-offset: 2px; }
-.model-options input:disabled + span { cursor: default; opacity: .65; }
+.model-options input:disabled + span { cursor: not-allowed; opacity: .65; }
+.model-options input[disabled] + span { background: #eee; color: #555; }
 .model-picker .camera-help { margin: 6px 0 0; padding: 0; }
 .catalog-metadata { overflow-wrap: anywhere; }
 .catalog-metadata summary { cursor: pointer; }

@@ -1,9 +1,10 @@
-"""Session and account endpoints for the local Kagopita app."""
+"""Session and account endpoints for Kagopita."""
 
 import hashlib
 import secrets
 import time
 from collections import OrderedDict
+from ipaddress import ip_address
 from threading import BoundedSemaphore, Lock
 from typing import Annotated
 
@@ -14,6 +15,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StringConstraints, StrictBool
 
 from database.accounts import Accounts, DuplicateLogin, InvalidCredentials, InvalidMasterPassword
+from database.cloud import CloudAccounts, CloudStore
+from web.images import CLOUD_UPLOAD_BYTES
 
 SESSION_COOKIE = "kagopita_session"
 SESSION_SECONDS = 12 * 60 * 60
@@ -46,8 +49,9 @@ class MasterInput(BaseModel):
 
 
 class Auth:
-    def __init__(self, accounts: Accounts):
+    def __init__(self, accounts: Accounts | CloudAccounts, cloud: CloudStore | None = None):
         self.accounts = accounts
+        self.cloud = cloud
         self.lock = Lock()
         self.sessions: OrderedDict[str, tuple[str, float]] = OrderedDict()
         self.attempts: dict[tuple[str, str], tuple[int, float]] = {}
@@ -59,27 +63,34 @@ class Auth:
 
     def end_session(self, request: Request) -> None:
         token = request.cookies.get(SESSION_COOKIE)
-        if token:
+        if token and self.cloud:
+            self.cloud.end_session(self._token_key(token))
+        elif token:
             with self.lock:
                 self.sessions.pop(self._token_key(token), None)
 
     def start_session(self, request: Request, response: Response, user_id: str) -> None:
         self.end_session(request)
         token = secrets.token_urlsafe(32)
-        now = time.monotonic()
-        with self.lock:
-            while self.sessions and (next(iter(self.sessions.values()))[1] <= now
-                                     or len(self.sessions) >= MAX_SESSIONS):
-                self.sessions.popitem(last=False)
-            self.sessions[self._token_key(token)] = (user_id, now + SESSION_SECONDS)
+        if self.cloud:
+            self.cloud.start_session(self._token_key(token), user_id, SESSION_SECONDS)
+        else:
+            now = time.monotonic()
+            with self.lock:
+                while self.sessions and (next(iter(self.sessions.values()))[1] <= now
+                                         or len(self.sessions) >= MAX_SESSIONS):
+                    self.sessions.popitem(last=False)
+                self.sessions[self._token_key(token)] = (user_id, now + SESSION_SECONDS)
         response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_SECONDS,
-                            httponly=True, secure=request.url.scheme == "https",
+                            httponly=True, secure=bool(self.cloud) or request.url.scheme == "https",
                             samesite="strict", path="/")
 
     def current_user(self, request: Request) -> dict | None:
         token = request.cookies.get(SESSION_COOKIE)
         if not token:
             return None
+        if self.cloud:
+            return self.cloud.session_user(self._token_key(token))
         with self.lock:
             key = self._token_key(token)
             session = self.sessions.get(key)
@@ -104,7 +115,18 @@ class Auth:
         return user
 
     def rate_limit(self, request: Request, action: str, maximum: int) -> None:
-        key = (action, request.client.host if request.client else "unknown")
+        host = request.client.host if request.client else "unknown"
+        if self.cloud:
+            # Vercel overwrites this header at its edge.
+            forwarded = request.headers.get("x-vercel-forwarded-for", host)
+            try:
+                ip = str(ip_address(forwarded))
+            except ValueError:
+                ip = "0.0.0.0"
+            if not self.cloud.allow_attempt(action, ip, maximum, IP_WINDOW):
+                raise HTTPException(429, "Too many account requests. Try again later.")
+            return
+        key = (action, host)
         now = time.monotonic()
         with self.lock:
             self.attempts = {k: entry for k, entry in self.attempts.items() if entry[1] > now}
@@ -132,8 +154,8 @@ def _require_secure_connection(request: Request) -> None:
         raise HTTPException(403, "Use HTTPS to sign in from another device.")
 
 
-def setup_auth(app: FastAPI, accounts: Accounts) -> Auth:
-    auth = Auth(accounts)
+def setup_auth(app: FastAPI, accounts: Accounts | CloudAccounts, cloud: CloudStore | None = None) -> Auth:
+    auth = Auth(accounts, cloud)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
@@ -144,13 +166,18 @@ def setup_auth(app: FastAPI, accounts: Accounts) -> Auth:
 
     @app.get("/api/auth/session")
     def session(request: Request):
-        return {"user": auth.current_user(request)}
+        result = {"user": auth.current_user(request)}
+        if cloud:
+            result.update(admin_signup_enabled=False, photo_max_bytes=CLOUD_UPLOAD_BYTES)
+        return result
 
     @app.post("/api/auth/signup", status_code=201)
     def signup(values: SignupInput, request: Request, response: Response):
         _require_secure_connection(request)
         auth.rate_limit(request, "signup", 8)
         if values.admin:
+            if cloud:
+                raise HTTPException(403, "Administrator signup is disabled.")
             auth.rate_limit(request, "admin-signup", 5)
         try:
             user = auth.password_operation(accounts.register, **values.model_dump())
@@ -176,12 +203,14 @@ def setup_auth(app: FastAPI, accounts: Accounts) -> Auth:
     def logout(request: Request, response: Response):
         auth.end_session(request)
         response.delete_cookie(SESSION_COOKIE, path="/", httponly=True,
-                               secure=request.url.scheme == "https", samesite="strict")
+                               secure=bool(cloud) or request.url.scheme == "https", samesite="strict")
         return {"user": None}
 
     @app.put("/api/auth/master-password", dependencies=[Depends(auth.require_admin)])
     def change_master(values: MasterInput, request: Request):
         _require_secure_connection(request)
+        if cloud:
+            raise HTTPException(403, "The master password is only available locally.")
         auth.rate_limit(request, "master-change", 5)
         try:
             auth.password_operation(accounts.change_master, values.current_password, values.new_password)

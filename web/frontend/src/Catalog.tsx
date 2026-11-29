@@ -1,8 +1,10 @@
 import {useEffect, useRef, useState} from 'react';
-import {api, errorMessage, serverMessage, taxLabels, yen} from './api';
+import {api, checkPhotoSize, errorMessage, localPhotoLimit, photoRequest, serverMessage, taxLabels, yen} from './api';
 import type {ImportPreview, Product, ProductInput, Tax} from './types';
 
-export function Catalog({products,refresh}:{products:Product[];refresh:()=>Promise<void>}) {
+export function Catalog({products, refresh, photoLimit = localPhotoLimit}: {
+  products: Product[]; refresh: () => Promise<void>; photoLimit?: number;
+}) {
   const [editing,setEditing]=useState<Product|null>(null), [busy,setBusy]=useState(false), [message,setMessage]=useState(''), [error,setError]=useState('');
   const [photo,setPhoto]=useState<File|null>(null), [photoUrl,setPhotoUrl]=useState('');
   const [missingOnly,setMissingOnly]=useState(false), [search,setSearch]=useState('');
@@ -15,13 +17,17 @@ export function Catalog({products,refresh}:{products:Product[];refresh:()=>Promi
     event.preventDefault();if(busy)return;const data=new FormData(event.currentTarget);setBusy(true);setError('');setMessage('');
     try {
       if(editing){const values:ProductInput={jan_code:String(data.get('jan_code')),name:String(data.get('name')),price_jpy:Number(data.get('price_jpy')),tax_category:data.get('tax_category') as Tax,category:String(data.get('category'))};await api(`/api/products/${editing.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});}
-      else await api('/api/products',{method:'POST',body:data});
+      else {
+        const image = data.get('photo');
+        if (image instanceof Blob && photoLimit !== localPhotoLimit) checkPhotoSize(image, photoLimit);
+        await api('/api/products', {method: 'POST', ...await photoRequest(data, photoLimit)});
+      }
       reset();await saved('商品を保存しました。');
     } catch(e){setError(errorMessage(e));}finally{setBusy(false);}
   }
   async function attach(product:Product,file:File) {
     if(busy)return;const body=new FormData();body.append('photo',file);setBusy(true);setError('');setMessage('');
-    try{await api(`/api/products/${product.id}/photo`,{method:'PUT',body});await saved(`${product.name}の写真を保存しました。`);}catch(e){setError(errorMessage(e));}finally{setBusy(false);}
+    try{if(photoLimit !== localPhotoLimit) checkPhotoSize(file, photoLimit);await api(`/api/products/${product.id}/photo`,{method:'PUT',...await photoRequest(body, photoLimit)});await saved(`${product.name}の写真を保存しました。`);}catch(e){setError(errorMessage(e));}finally{setBusy(false);}
   }
   async function importPreview(event:React.FormEvent) {
     event.preventDefault();if(!importFile||busy)return;setBusy(true);setError('');setMessage('');setPreview(null);
@@ -37,7 +43,7 @@ export function Catalog({products,refresh}:{products:Product[];refresh:()=>Promi
   return <><div aria-live="polite">{message&&<p className="notice success">{message}</p>}{error&&<p className="notice error" role="alert">{error}</p>}</div><div className="catalog-grid">
     <section className="card"><h2>{editing?'商品編集':'商品登録'}</h2>
       <form ref={form} key={editing?.id??'new'} onSubmit={submit}><fieldset disabled={busy}>
-        {!editing?<><label className="photo-picker">{photoUrl?<img src={photoUrl} alt="商品写真のプレビュー"/>:<span><b>イメージ名称</b><small>撮影・写真選択（JPEG／PNG、8 MBまで）</small></span>}<input name="photo" type="file" accept="image/jpeg,image/png" capture="environment" required onChange={e=>setPhoto(e.target.files?.[0]??null)}/></label></>:<p className="footnote">写真は商品一覧から変更できます。</p>}
+        {!editing?<><label className="photo-picker">{photoUrl?<img src={photoUrl} alt="商品写真のプレビュー"/>:<span><b>イメージ名称</b><small>撮影・写真選択（JPEG／PNG、{photoLimit / (1024 * 1024)} MBまで）</small></span>}<input name="photo" type="file" accept="image/jpeg,image/png" capture="environment" required onChange={e=>setPhoto(e.target.files?.[0]??null)}/></label></>:<p className="footnote">写真は商品一覧から変更できます。</p>}
         <label>商品JANコード<input name="jan_code" defaultValue={editing?.jan_code} pattern="([0-9]{8}|[0-9]{13})" maxLength={13} inputMode="numeric" required placeholder="8桁または13桁"/></label>
         <label>商品名称<input name="name" defaultValue={editing?.name} maxLength={120} required placeholder="例：牛乳 1L"/></label>
         <div className="field-grid"><label>単価 <small>税込・円</small><input name="price_jpy" defaultValue={editing?.price_jpy} type="number" min="0" max="10000000" step="1" inputMode="numeric" required placeholder="198"/></label><label>税区分<select name="tax_category" defaultValue={editing?.tax_category??'standard'}>{Object.entries(taxLabels).map(([value,label])=><option value={value} key={value}>{label}</option>)}</select></label></div>

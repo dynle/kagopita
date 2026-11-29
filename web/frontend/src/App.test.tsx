@@ -3,7 +3,7 @@ import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library
 import {App} from './App';
 import {Basket} from './Basket';
 import {Overlay, validDetection} from './Overlay';
-import {yen} from './api';
+import {photoRequest, yen} from './api';
 import type {Detection, Product, Quote} from './types';
 
 const product:Product={id:'milk',jan_code:'0490123456789',name:'Milk',price_jpy:198,tax_category:'reduced',category:'食品',image_name:'milk.jpg',photo_ready:true,created_at:'test'};
@@ -41,6 +41,14 @@ describe('account UI', () => {
     fireEvent.click(screen.getByRole('button', {name:'会員情報を開く'}));
     fireEvent.click(screen.getByRole('button', {name:'ログアウト'}));
     expect(await screen.findByRole('button', {name:'ログイン'})).toBeTruthy();
+  });
+
+  it('hides administrator signup on the hosted site', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => response({user:null, admin_signup_enabled:false})));
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', {name:'会員登録'}));
+    expect(screen.queryByRole('checkbox', {name:'管理者として登録'})).toBeNull();
+    expect(screen.getByRole('button', {name:'登録する'})).toBeTruthy();
   });
 
   it('asks for the master password on administrator signup and shows admin controls', async () => {
@@ -173,6 +181,73 @@ describe('basket UI',()=>{
     await screen.findByText('Local OpenJevを起動し、状態を更新してください。');
     expect(screen.getByRole<HTMLInputElement>('radio', {name:'Local OpenJev'}).checked).toBe(true);
   });
+  it('shows TypeSafe Jev on Vercel when the browser has saved Local OpenJev', async () => {
+    const setItem = vi.fn();
+    vi.stubGlobal('localStorage', {getItem: () => 'openjev', setItem});
+    const user = {user_id:'one', login_id:'member1', name:'Member', points:0, role:'member'};
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => response(
+      path === '/api/auth/session' ? {user, admin_signup_enabled:false} :
+      path === '/api/status' ? {
+        recognition_provider: 'jev',
+        recognition_models: {
+          jev: {available:true, max_products:20},
+          openjev: {available:false, disabled:true, max_products:7},
+        },
+      } : [product],
+    )));
+    render(<App />);
+    await screen.findByText('TypeSafe Jev · 利用可');
+    const jev = screen.getByRole<HTMLInputElement>('radio', {name:'TypeSafe Jev'});
+    const openjev = screen.getByRole<HTMLInputElement>('radio', {name:'Local OpenJev'});
+    expect(jev.checked).toBe(true);
+    expect(openjev.disabled).toBe(true);
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it('checks the full serialized photo request before sending it', async () => {
+    const limit = 4 * 1024 * 1024;
+    const oversized = new FormData();
+    oversized.append('photo', new Blob([new Uint8Array(limit)]), 'photo.jpg');
+    await expect(photoRequest(oversized, limit)).rejects.toThrow('送信データが4 MBを超えています。');
+    const form = new FormData();
+    form.append('photo', new Blob(['image']), 'photo.jpg');
+    const request = await photoRequest(form, limit);
+    const parsed = await new Response(request.body, {headers: request.headers}).formData();
+    expect(await (parsed.get('photo') as Blob).text()).toBe('image');
+  });
+
+  it.each([200, 429])('stops continuous recognition at the quota (HTTP %i)', async status => {
+    vi.stubGlobal('isSecureContext', true);
+    const stream = Object.assign(new MediaStream(), {getTracks: () => []});
+    vi.stubGlobal('navigator', {mediaDevices: {getUserMedia: async () => stream}});
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+      Object.defineProperties(this, {videoWidth: {value:640}, videoHeight: {value:480}});
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({drawImage:vi.fn()} as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(cb => cb(new Blob(['image'])));
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-frame');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const quota = 'Member daily recognition limit reached.';
+    const fetch = vi.fn(async (path: string) => {
+      if (path !== '/api/basket/recognize') return response({total_jpy:198, source:'manual', items:[]});
+      if (status === 200) return response({total_jpy:396, source:'jev', items:[], recognition_limit:quota});
+      return {ok:false, status, json:async () => ({detail:quota})} as Response;
+    });
+    vi.stubGlobal('fetch', fetch);
+    render(<Basket products={[product]} configured provider="jev" photoLimit={4 * 1024 * 1024}/>);
+    fireEvent.click(screen.getByRole('button', {name:'カメラ起動'}));
+    await screen.findByRole('button', {name:'撮影して計算'});
+    fireEvent.click(screen.getByRole('button', {name:'カメラを縮小'}));
+    const auto = screen.getByRole<HTMLInputElement>('checkbox', {name:/連続認識/});
+    fireEvent.click(auto);
+    await screen.findByText('本日の認識は1人10回までです。日本時間の午前0時に再開します。');
+    expect(auto.checked).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('camera-total').textContent).toBe(status === 200 ? yen(396) : '—');
+    fireEvent.click(screen.getByRole('button', {name:'合計を計算'}));
+    await waitFor(() => expect(screen.getByTestId('camera-total').textContent).toBe(yen(198)));
+  });
+
   it('renders zero as a number and invalidates a manual quote after an edit',async()=>{
     vi.stubGlobal('fetch',vi.fn(async()=>response({source:'manual',total_jpy:0,items:[]})));
     render(<Basket products={[product]} configured={false}/>);

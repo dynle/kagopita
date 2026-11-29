@@ -1,5 +1,20 @@
 import {serverMessage} from './messages';
 
+export const localPhotoLimit = 8 * 1024 * 1024;
+
+export function checkPhotoSize(photo: Blob, limit: number) {
+  if (photo.size > limit) throw new Error(`写真は${limit / (1024 * 1024)} MB以下にしてください。`);
+}
+
+export async function photoRequest(form: FormData, limit: number): Promise<RequestInit> {
+  if (limit === localPhotoLimit) return {body: form};
+  // Serialize once so the limit includes the multipart boundaries and other fields.
+  const multipart = new Response(form);
+  const body = await multipart.blob();
+  if (body.size > limit) throw new Error('送信データが4 MBを超えています。小さい写真を選んでください。');
+  return {body, headers: {'Content-Type': multipart.headers.get('Content-Type')!}};
+}
+
 export const sessionExpiredEvent = 'kagopita:session-expired';
 export {serverMessage} from './messages';
 

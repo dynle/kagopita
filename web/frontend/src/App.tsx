@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useState} from 'react';
 import {LoginScreen} from './Account';
 import {AccountPage} from './AccountPage';
-import {api, errorMessage, sessionExpiredEvent} from './api';
+import {api, errorMessage, localPhotoLimit, sessionExpiredEvent} from './api';
 import {Basket} from './Basket';
 import {Catalog} from './Catalog';
 import type {AccountUser, Product, RecognitionProvider, RecognitionStatus} from './types';
@@ -20,13 +20,19 @@ function storedModel(): RecognitionProvider | null {
 export function App() {
   const [user, setUser] = useState<AccountUser | null>();
   const [error, setError] = useState('');
+  const [settings, setSettings] = useState({adminSignupEnabled: true, photoLimit: localPhotoLimit});
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     const expire = () => setUser(null);
     window.addEventListener(sessionExpiredEvent, expire);
-    api<{user: AccountUser | null}>('/api/auth/session', {signal: controller.signal})
-      .then(result => { if (!controller.signal.aborted) setUser(result.user); })
+    api<{user: AccountUser | null; admin_signup_enabled?: boolean; photo_max_bytes?: number}>('/api/auth/session', {signal: controller.signal})
+      .then(result => {
+        if (controller.signal.aborted) return;
+        setSettings({adminSignupEnabled: result.admin_signup_enabled ?? true,
+                     photoLimit: result.photo_max_bytes ?? localPhotoLimit});
+        setUser(result.user);
+      })
       .catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
     return () => {
       controller.abort();
@@ -42,11 +48,13 @@ export function App() {
         : <p role="status">読み込み中…</p>}
     </div></main>;
   }
-  if (user === null) return <LoginScreen onSignIn={setUser} />;
-  return <Checkout key={user.user_id} user={user} onLogout={() => setUser(null)} />;
+  if (user === null) return <LoginScreen onSignIn={setUser} adminSignupEnabled={settings.adminSignupEnabled} />;
+  return <Checkout key={user.user_id} user={user} {...settings} onLogout={() => setUser(null)} />;
 }
 
-function Checkout({user, onLogout}: {user: AccountUser; onLogout: () => void}) {
+function Checkout({user, adminSignupEnabled, photoLimit, onLogout}: {
+  user: AccountUser; adminSignupEnabled: boolean; photoLimit: number; onLogout: () => void;
+}) {
   const [page,setPage] = useState<'basket'|'catalog'>('basket');
   const [accountOpen, setAccountOpen] = useState(false);
   const [products,setProducts] = useState<Product[]>([]);
@@ -78,7 +86,9 @@ function Checkout({user, onLogout}: {user: AccountUser; onLogout: () => void}) {
   }
 
   const isAdmin = user.role === 'admin';
-  const provider = selectedModel ?? status?.recognition_provider ?? 'jev';
+  const disabledProvider = status?.recognition_models?.openjev?.disabled ? 'openjev' : undefined;
+  const preferredProvider = selectedModel ?? status?.recognition_provider ?? 'jev';
+  const provider = preferredProvider === disabledProvider ? 'jev' : preferredProvider;
   const availability = status?.recognition_models?.[provider];
   const configured = availability?.available ?? false;
   const providerLabel = provider === 'jev' ? 'TypeSafe Jev' : 'Local OpenJev';
@@ -104,7 +114,7 @@ function Checkout({user, onLogout}: {user: AccountUser; onLogout: () => void}) {
         </svg>
       </button>
     </header>
-    {accountOpen ? <AccountPage user={user} onLogout={onLogout}/> :
+    {accountOpen ? <AccountPage user={user} adminSignupEnabled={adminSignupEnabled} onLogout={onLogout}/> :
     <main><div className="page-heading"><div><h1>{page==='basket'?'お会計':'商品マスター'}</h1></div></div>
       {isAdmin && <nav className="tabs" aria-label="画面切替"><button aria-pressed={page==='basket'} onClick={()=>setPage('basket')}>お会計</button><button aria-pressed={page==='catalog'} onClick={()=>setPage('catalog')}>商品マスター <span>{products.length}</span></button></nav>}
       {error&&<p className="notice error" role="alert">{error} <button onClick={refreshStatus}>再試行</button></p>}
@@ -115,8 +125,8 @@ function Checkout({user, onLogout}: {user: AccountUser; onLogout: () => void}) {
           </div>
         </div>
         <Basket products={products} configured={configured} maxProducts={availability?.max_products}
-          provider={provider} providerReason={availability?.reason} onProviderChange={selectModel} refreshModels={refreshStatus}/>
-      </> : <Catalog products={products} refresh={refresh}/>}
+          provider={provider} disabledProvider={disabledProvider} photoLimit={photoLimit} providerReason={availability?.reason} onProviderChange={selectModel} refreshModels={refreshStatus}/>
+      </> : <Catalog products={products} refresh={refresh} photoLimit={photoLimit}/>}
       <footer><span>カゴピタ</span><span>税込・会計前に確認</span></footer>
     </main>}
   </>;

@@ -2,7 +2,7 @@
 
 Kagopita uses a camera to estimate which products are in a shopping basket and how many units it contains. It calculates the estimated total using prices from the store’s product master.
 
-The local prototype supports product and photo registration, CSV import and export, manual quantity entry, and repeated camera capture using TypeSafe Jev or a local OpenJev server. Live recognition accuracy and physical phone cameras still need testing. Payment and production authentication are outside the current implementation. See the [development plan](docs/development-plan.md) for the research questions and acceptance criteria.
+The local prototype supports product and photo registration, CSV import and export, manual quantity entry, and repeated camera capture using TypeSafe Jev or a local OpenJev server. Live recognition accuracy and physical phone cameras still need testing. Payment is outside the current implementation. See the [Vercel and Supabase deployment guide](docs/vercel-deployment.md) for hosted accounts and catalog storage. See the [development plan](docs/development-plan.md) for the research questions and acceptance criteria.
 
 ## Project structure
 
@@ -11,7 +11,7 @@ jev/                 Jev requests, response validation, evaluation and pricing
 web/                 FastAPI server
   frontend/          Responsive React and TypeScript app built with Vite
   dist/              Generated frontend assets (ignored by Git)
-database/            Product schema and CSV store
+database/            Product schema, local CSV, and hosted Postgres storage
   data/              Local catalog and product photos (ignored by Git)
 tests/               Storage, pricing, validation and Jev contract tests
 docs/                Development plan and evaluation guide

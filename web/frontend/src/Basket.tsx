@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {KeyboardEvent} from 'react';
-import {api, errorMessage, serverMessage, yen} from './api';
+import {api, checkPhotoSize, errorMessage, localPhotoLimit, photoRequest, serverMessage, yen} from './api';
 import {Overlay} from './Overlay';
 import type {Frame, Product, Quote, RecognitionProvider} from './types';
 
@@ -21,6 +21,8 @@ type BasketProps = {
   maxProducts?: number;
   provider?: RecognitionProvider;
   providerReason?: string | null;
+  disabledProvider?: RecognitionProvider;
+  photoLimit?: number;
   onProviderChange?: (provider: RecognitionProvider) => void;
   refreshModels?: () => void;
 };
@@ -32,7 +34,7 @@ const providerLabels: Record<RecognitionProvider, string> = {
 
 export function Basket({
   products, configured, maxProducts = 7, provider = 'openjev',
-  providerReason, onProviderChange, refreshModels,
+  providerReason, disabledProvider, photoLimit = localPhotoLimit, onProviderChange, refreshModels,
 }: BasketProps) {
   const video=useRef<HTMLVideoElement>(null), media=useRef<MediaStream|null>(null);
   const mounted=useRef(true), generation=useRef(0), request=useRef<AbortController|null>(null), inflight=useRef(false), timer=useRef<ReturnType<typeof setTimeout>|null>(null);
@@ -142,14 +144,21 @@ export function Basket({
     const controller=new AbortController();request.current=controller;
     let snapshot:Captured|undefined;
     try {
-      if(upload){if(upload.size>8*1024*1024)throw new Error('写真は8 MB以下にしてください。');const bitmap=await createImageBitmap(upload);try{snapshot=await canvasFrame(bitmap,bitmap.width,bitmap.height);}finally{bitmap.close();}}
+      if(upload){checkPhotoSize(upload, photoLimit);const bitmap=await createImageBitmap(upload);try{snapshot=await canvasFrame(bitmap,bitmap.width,bitmap.height);}finally{bitmap.close();}}
       else {if(!video.current)throw new Error('カメラを起動してください。');snapshot=await canvasFrame(video.current,video.current.videoWidth,video.current.videoHeight);}
       if(!mounted.current||token!==generation.current){URL.revokeObjectURL(snapshot.url);return;}
       setFrame(snapshot);
       setFullScreen(false);
       const body=new FormData();body.append('photo',snapshot.blob,'basket.jpg');body.append('provider',provider);
-      const result=await api<Quote>('/api/basket/recognize',{method:'POST',body,signal:controller.signal});
-      if(mounted.current&&token===generation.current){setQuote(result);setQuantities(Object.fromEntries(result.items.map(i=>[i.product_id,String(i.quantity)])));}
+      const result=await api<Quote>('/api/basket/recognize',{method:'POST',...await photoRequest(body, photoLimit),signal:controller.signal});
+      if (mounted.current && token === generation.current) {
+        setQuote(result);
+        setQuantities(Object.fromEntries(result.items.map(i => [i.product_id, String(i.quantity)])));
+        if (result.recognition_limit) {
+          stopAuto();
+          setError(serverMessage(result.recognition_limit, '本日の認識上限に達しました。'));
+        }
+      }
     } catch(e){if(mounted.current&&token===generation.current){stopAuto();setQuote(null);setError(errorMessage(e));}}
     finally {inflight.current=false;if(mounted.current){setBusy(false);if(autoRef.current&&media.current&&!document.hidden)timer.current=setTimeout(()=>analyze(),3000);}}
   }
@@ -186,7 +195,7 @@ export function Basket({
         <div className="model-options">
           {(Object.keys(providerLabels) as RecognitionProvider[]).map(model => (
             <label key={model}>
-              <input type="radio" name="recognition-model" checked={model === provider}
+              <input type="radio" name="recognition-model" checked={model === provider} disabled={model === disabledProvider}
                 onChange={() => changeProvider(model)} />
               <span>{providerLabels[model]}</span>
             </label>

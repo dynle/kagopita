@@ -1,31 +1,57 @@
 import os
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
 from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from psycopg import OperationalError
 from pydantic import ValidationError
 
 from database.accounts import Accounts
 from database.catalog import Catalog
+from database.cloud import CloudStore, PhotoUnavailable
 from database.imports import ImportDrafts, ImportInvalid, MAX_CSV_BYTES, template_csv
 from database.models import BasketInput, ProductInput
 from jev.client import MAX_PRODUCTS as JEV_MAX_PRODUCTS, JevClient, RecognitionError
 from jev.openjev import MAX_PRODUCTS as OPENJEV_MAX_PRODUCTS, openjev_from_env
 from jev.pricing import price_basket
-from jev.regions import estimate_foreground_outlines
 from web.auth import setup_auth
-from web.images import MAX_UPLOAD_BYTES, normalize_image
+from web.images import CLOUD_UPLOAD_BYTES, MAX_UPLOAD_BYTES, PhotoRequestLimit, normalize_image
 
 
-def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
-    app = FastAPI(title="Kagopita", version="0.1.0")
-    catalog = Catalog(data_dir or Path(os.getenv("KAGOPITA_DATA_DIR", "database/data")))
-    catalog.migrate_headers()
-    default_provider = os.getenv("KAGOPITA_RECOGNIZER", "jev").strip().lower()
+def create_app(data_dir: Path | None = None, recognizer=None, *, cloud: CloudStore | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app):
+        if cloud:
+            cloud.pool.open()
+        try:
+            yield
+        finally:
+            if cloud:
+                cloud.pool.close()
+                cloud.photos.client.close()
+
+    app = FastAPI(title="Kagopita", version="0.1.0", lifespan=lifespan,
+                  docs_url=None if cloud else "/docs", redoc_url=None if cloud else "/redoc",
+                  openapi_url=None if cloud else "/openapi.json")
+    if cloud:
+        catalog, accounts, imports = cloud.catalog, cloud.accounts, cloud.imports
+        app.add_middleware(PhotoRequestLimit, limit=CLOUD_UPLOAD_BYTES)
+
+        @app.exception_handler(OperationalError)
+        @app.exception_handler(PhotoUnavailable)
+        async def store_unavailable(request, exc):
+            return JSONResponse({"detail": "Cloud storage is temporarily unavailable."}, status_code=503)
+    else:
+        catalog = Catalog(data_dir or Path(os.getenv("KAGOPITA_DATA_DIR", "database/data")))
+        catalog.migrate_headers()
+        accounts, imports = Accounts(catalog.directory), ImportDrafts(catalog)
+    photo_limit = CLOUD_UPLOAD_BYTES if cloud else MAX_UPLOAD_BYTES
+    default_provider = "jev" if cloud else os.getenv("KAGOPITA_RECOGNIZER", "jev").strip().lower()
     if default_provider not in {"openjev", "jev"}:
         raise ValueError("KAGOPITA_RECOGNIZER must be openjev or jev.")
     providers = {
@@ -34,24 +60,27 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
             os.getenv("JEV_MODEL", "jev-1.14.0"),
             localize=os.getenv("KAGOPITA_JEV_OUTLINES", "1").strip() == "1",
         ),
-        "openjev": openjev_from_env(),
     }
+    if not cloud:
+        providers["openjev"] = openjev_from_env()
     if recognizer is not None:
         providers[default_provider] = recognizer
     recognition_lock = Lock()
     static = Path(__file__).parent / "dist"
     app.state.catalog = catalog
-    auth = setup_auth(app, Accounts(catalog.directory))
+    auth = setup_auth(app, accounts, cloud)
     signed_in = [Depends(auth.require_user)]
     admin_only = [Depends(auth.require_admin)]
-    imports = ImportDrafts(catalog)
 
     @app.middleware("http")
-    async def local_write_guard(request, call_next):
+    async def same_origin_write_guard(request, call_next):
         # Restrict cross-site requests before account or catalog mutations.
         origin = request.headers.get("origin")
+        if cloud and request.headers.get("x-forwarded-proto") == "https":
+            request.scope["scheme"] = "https"
+        expected_origin = str(request.base_url).rstrip("/")
         if request.method not in {"GET", "HEAD", "OPTIONS"} and (
-            (origin and origin != str(request.base_url).rstrip("/"))
+            (origin and origin != expected_origin)
             or request.headers.get("sec-fetch-site") == "cross-site"
         ):
             return Response("Cross-origin writes are disabled", status_code=403)
@@ -73,15 +102,19 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
             max_products = JEV_MAX_PRODUCTS if name == "jev" else OPENJEV_MAX_PRODUCTS
             models[name] = {"configured": configured, "available": reason is None,
                             "reason": reason, "max_products": getattr(provider, "max_products", max_products)}
+        if cloud:
+            models["openjev"] = {"configured": False, "available": False, "disabled": True,
+                                 "reason": "Local OpenJev is disabled on this deployment.",
+                                 "max_products": OPENJEV_MAX_PRODUCTS}
         selected = models[default_provider]
         return {"recognition_configured": selected["configured"],
                 "recognition_provider": default_provider, "recognition_max_products": selected["max_products"],
-                "recognition_models": models,
+                "recognition_models": models, "photo_max_bytes": photo_limit,
                 "mode": "prototype", "currency": "JPY", "tax_included": True}
 
     @app.get("/api/products", dependencies=signed_in)
     def products():
-        return [{**p.model_dump(), "photo_ready": bool(p.image_name) and (catalog.images / p.image_name).is_file()}
+        return [{**p.model_dump(), "photo_ready": catalog.has_photo(p)}
                 for p in catalog.list()]
 
     @app.post("/api/products", status_code=201, dependencies=admin_only)
@@ -93,7 +126,7 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
                 raise ValueError("Enter a nonnegative price in whole yen.")
             values = ProductInput(name=name, price_jpy=int(price_jpy), jan_code=jan_code,
                                   tax_category=tax_category, category=category)
-            image = normalize_image(photo.file.read(MAX_UPLOAD_BYTES + 1))
+            image = normalize_image(photo.file.read(photo_limit + 1), photo_limit)
             return catalog.create(values, image)
         except (ValueError, ValidationError) as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -112,14 +145,16 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
     @app.get("/api/products/{product_id}/photo", dependencies=admin_only)
     def product_photo(product_id: str):
         product = next((p for p in catalog.list() if p.id == product_id), None)
-        if not product or not (catalog.images / product.image_name).is_file():
+        if not product or not catalog.has_photo(product):
             raise HTTPException(404, "Product photo not found.")
+        if cloud:
+            return Response(catalog.read_photo(product.image_name), media_type="image/jpeg")
         return FileResponse(catalog.images / product.image_name, media_type="image/jpeg")
 
     @app.put("/api/products/{product_id}/photo", dependencies=admin_only)
     def attach_photo(product_id: str, photo: UploadFile = File(...)):
         try:
-            image = normalize_image(photo.file.read(MAX_UPLOAD_BYTES + 1))
+            image = normalize_image(photo.file.read(photo_limit + 1), photo_limit)
             return catalog.attach_photo(product_id, image)
         except KeyError as exc:
             raise HTTPException(404, "Product not found.") from exc
@@ -133,19 +168,21 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
         return Response(template_csv(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="kagopita-import-template.csv"'})
 
-    @app.post("/api/catalog/import/preview", dependencies=admin_only)
-    def preview_import(file: UploadFile = File(...)):
+    @app.post("/api/catalog/import/preview")
+    def preview_import(user: dict = Depends(auth.require_admin), file: UploadFile = File(...)):
         try:
-            return {"valid": True, **imports.prepare(file.file.read(MAX_CSV_BYTES + 1))}
+            content = file.file.read(MAX_CSV_BYTES + 1)
+            result = imports.prepare(content, user["user_id"]) if cloud else imports.prepare(content)
+            return {"valid": True, **result}
         except ImportInvalid as exc:
             return {"valid": False, "errors": exc.errors}
         finally:
             file.file.close()
 
-    @app.post("/api/catalog/import/commit", dependencies=admin_only)
-    def commit_import(token: str = Form(...)):
+    @app.post("/api/catalog/import/commit")
+    def commit_import(user: dict = Depends(auth.require_admin), token: str = Form(...)):
         try:
-            return imports.commit(token)
+            return imports.commit(token, user["user_id"]) if cloud else imports.commit(token)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         except OSError as exc:
@@ -163,27 +200,45 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
-    @app.post("/api/basket/recognize", dependencies=signed_in)
+    @app.post("/api/basket/recognize")
     def recognize(
+        user: dict = Depends(auth.require_user),
         photo: UploadFile = File(...),
         provider: Literal["jev", "openjev"] | None = Form(None),
     ):
         provider_name = provider or default_provider
+        if provider_name not in providers:
+            photo.file.close()
+            raise HTTPException(403, "Local OpenJev is disabled on this deployment.")
         recognizer_for_request = providers[provider_name]
-        if not recognition_lock.acquire(blocking=False):
+        if not cloud and not recognition_lock.acquire(blocking=False):
             photo.file.close()
             raise HTTPException(429, "A captured frame is already being analyzed.")
         started = time.monotonic()
         try:
-            frame = normalize_image(photo.file.read(MAX_UPLOAD_BYTES + 1))
+            frame = normalize_image(photo.file.read(photo_limit + 1), photo_limit)
             snapshot = catalog.list()
-            decision = recognizer_for_request.recognize(frame, snapshot, catalog.images)
+            limit_notice = None
+            if cloud:
+                def reserve():
+                    nonlocal limit_notice
+                    reservation = cloud.reserve_recognition(user["user_id"])
+                    if not reservation.allowed:
+                        raise HTTPException(429, reservation.notice)
+                    limit_notice = reservation.notice
+
+                decision = recognizer_for_request.recognize(frame, snapshot, catalog.read_photo,
+                                                           before_request=reserve)
+            else:
+                decision = recognizer_for_request.recognize(frame, snapshot, catalog.images)
             quote = price_basket(decision.pop("items"), snapshot)
             outlines = []
             count = sum(line["quantity"] for line in quote["items"])
             outline_notice = None
             if provider_name == "openjev" and count and not decision.get("detections"):
                 if decision.get("complete_estimate"):
+                    from jev.regions import estimate_foreground_outlines
+
                     outlines = estimate_foreground_outlines(frame, count)
                     if not outlines:
                         outline_notice = "Outlines unavailable. Use a plain background and leave space between products."
@@ -191,6 +246,7 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
                     outline_notice = "Outlines withheld because this estimate needs review."
             return {
                 **quote, **decision, "item_outlines": outlines,
+                **({"recognition_limit": limit_notice} if limit_notice else {}),
                 "outline_notice": outline_notice, "source": provider_name,
                 "elapsed_ms": round((time.monotonic() - started) * 1000),
             }
@@ -200,7 +256,8 @@ def create_app(data_dir: Path | None = None, recognizer=None) -> FastAPI:
             raise HTTPException(422, str(exc)) from exc
         finally:
             photo.file.close()
-            recognition_lock.release()
+            if not cloud:
+                recognition_lock.release()
 
     @app.get("/")
     def index():

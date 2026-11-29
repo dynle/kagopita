@@ -175,57 +175,79 @@ class Catalog:
     def preview_import(self, values: list[ProductInput]) -> dict:
         with self.lock:
             products = self.list()
-            by_jan = {p.jan_code: p for p in products}
-            rows = []
-            for value in values:
-                previous = by_jan.get(value.jan_code)
-                before = previous.model_dump(include=set(ProductInput.model_fields)) if previous else None
-                after = value.model_dump()
-                action = "new" if previous is None else "unchanged" if before == after else "update"
-                rows.append({"action": action, "before": before, "after": after,
-                             "needs_photo": previous is None or not previous.image_name
-                             or not (self.images / previous.image_name).is_file()})
-            return {"catalog_version": version_of(products), "rows": rows,
-                    "counts": {action: sum(row["action"] == action for row in rows)
-                               for action in ("new", "update", "unchanged")},
-                    "needs_photo": sum(row["needs_photo"] for row in rows)}
+            return preview_rows(products, values, self.has_photo)
 
     def apply_import(self, values: list[ProductInput], expected_version: str) -> dict:
         with self.lock:
             products = self.list()
             if version_of(products) != expected_version:
                 raise CatalogChanged("The catalog has changed since the preview. Preview the CSV again.")
-            if len({value.jan_code for value in values}) != len(values):
-                raise ValueError("The import contains duplicate JANs.")
+            validate_import_rows(values)
             preview = self.preview_import(values)
             if not (preview["counts"]["new"] or preview["counts"]["update"]):
                 return {"counts": preview["counts"], "backup_name": None}
-            by_jan = {p.jan_code: index for index, p in enumerate(products)}
-            for value in values:
-                if value.jan_code in by_jan:
-                    index = by_jan[value.jan_code]
-                    products[index] = Product(**{**products[index].model_dump(), **value.model_dump()})
-                else:
-                    products.append(Product(**value.model_dump(), id=uuid4().hex,
-                                            created_at=datetime.now(timezone.utc).isoformat()))
+            apply_rows(products, values)
             # Back up the exact previous catalog before any replacement. Images are retained.
             backup_name = self._backup()
             self._write(products)
             return {"counts": preview["counts"], "backup_name": backup_name}
 
+    def has_photo(self, product: Product) -> bool:
+        return bool(product.image_name) and (self.images / product.image_name).is_file()
+
+    def read_photo(self, name: str) -> bytes:
+        return (self.images / name).read_bytes()
+
     def export(self) -> str:
-        # Spreadsheet-safe export; canonical storage keeps the exact product name.
-        output = io.StringIO(newline="")
-        writer = csv.DictWriter(output, fieldnames=self.fields)
-        writer.writeheader()
-        for product in self.list():
-            row = product.model_dump()
-            row["name"] = spreadsheet_safe(row["name"])
-            # Preserve leading zeroes and prevent spreadsheet formula interpretation.
-            row["jan_code"] = "'" + row["jan_code"]
-            row["category"] = spreadsheet_safe(row["category"])
-            writer.writerow(self._csv_row(row))
-        return output.getvalue()
+        return export_products(self.list())
+
+
+def preview_rows(products: list[Product], values: list[ProductInput], has_photo) -> dict:
+    by_jan = {p.jan_code: p for p in products}
+    rows = []
+    for value in values:
+        previous = by_jan.get(value.jan_code)
+        before = previous.model_dump(include=set(ProductInput.model_fields)) if previous else None
+        after = value.model_dump()
+        action = "new" if previous is None else "unchanged" if before == after else "update"
+        rows.append({"action": action, "before": before, "after": after,
+                     "needs_photo": previous is None or not previous.image_name
+                     or not has_photo(previous)})
+    return {"catalog_version": version_of(products), "rows": rows,
+            "counts": {action: sum(row["action"] == action for row in rows)
+                       for action in ("new", "update", "unchanged")},
+            "needs_photo": sum(row["needs_photo"] for row in rows)}
+
+
+def validate_import_rows(values: list[ProductInput]) -> None:
+    if len({value.jan_code for value in values}) != len(values):
+        raise ValueError("The import contains duplicate JANs.")
+
+
+def apply_rows(products: list[Product], values: list[ProductInput]) -> None:
+    by_jan = {p.jan_code: index for index, p in enumerate(products)}
+    for value in values:
+        if value.jan_code in by_jan:
+            index = by_jan[value.jan_code]
+            products[index] = Product(**{**products[index].model_dump(), **value.model_dump()})
+        else:
+            products.append(Product(**value.model_dump(), id=uuid4().hex,
+                                    created_at=datetime.now(timezone.utc).isoformat()))
+
+
+def export_products(products: list[Product]) -> str:
+    # Spreadsheet-safe export; canonical storage keeps the exact product name.
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=list(CSV_COLUMNS.values()))
+    writer.writeheader()
+    for product in products:
+        row = product.model_dump()
+        row["name"] = spreadsheet_safe(row["name"])
+        # Preserve leading zeroes and prevent spreadsheet formula interpretation.
+        row["jan_code"] = "'" + row["jan_code"]
+        row["category"] = spreadsheet_safe(row["category"])
+        writer.writerow(Catalog._csv_row(row))
+    return output.getvalue()
 
 
 def spreadsheet_safe(value: str) -> str:

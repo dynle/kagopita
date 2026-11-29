@@ -1,6 +1,24 @@
 # Kagopita progress
 
-Application baseline on November 28, 2026: `main` at `a37c432` (member login and administrator access).
+## Vercel deployment branch
+
+- Implementation is on `deploy/vercel-supabase`. The production project is
+  planned as `kagopita`. Production URL and deployed commit are pending
+  Vercel sign-in and a Supabase Free project connection.
+- `app.py`, `vercel.json`, and `pyproject.toml` define the same-origin Vercel
+  app and frontend build. `database/cloud.sql` and `database/cloud.py` provide
+  hosted Postgres and private Storage. `database/migrate_cloud.py` initializes
+  the hosted stores and copies local data without replacing existing records.
+- `web/app.py`, `web/auth.py`, and `web/frontend/src/` enforce deployed
+  restrictions and keep local CSV and OpenJev behavior. `tests/test_cloud.py`
+  checks cross-instance persistence, permissions, and daily limits against
+  local Postgres with mocked external services. Verification passed with 94
+  Python tests, 15 frontend tests, and a local Vercel production build.
+- The migration source contains three products and three photos, one admin,
+  and one member. Complete migration, production verification, and tagging
+  using the [deployment guide](vercel-deployment.md).
+
+The local application baseline on November 28, 2026 was `main` at `a37c432`.
 
 ## Current implementation
 
@@ -12,7 +30,7 @@ Application baseline on November 28, 2026: `main` at `a37c432` (member login and
 ## Decisions that affect the next change
 
 - Use the catalog to price validated counts. Each capture replaces the previous estimate. One overhead frame can miss a fully hidden item, so the total remains reviewable.
-- Account and catalog writes use local storage, and sessions live in memory. See [storage and backup](../README.md#storage-and-backup) before choosing deployment storage. Deployment is still open. If the API is hosted while OpenJev stays on the Mac, the API needs a connection to that Mac.
+- Local account and catalog writes use CSV, and local sessions live in memory. See [storage and backup](../README.md#storage-and-backup). Vercel uses the hosted stores and TypeSafe Jev.
 
 ## Latest application changes
 
@@ -34,5 +52,5 @@ Application baseline on November 28, 2026: `main` at `a37c432` (member login and
 ### Validation and launch
 
 - Build a labeled basket dataset to measure item counts, total accuracy, and latency. Use the [evaluation guide](evaluation.md) and [acceptance criteria](development-plan.md#phases-and-acceptance-criteria). The local count evaluator does not measure the full browser flow or outline quality.
-- Before public deployment, resolve persistent storage, production authentication, and access to Local OpenJev. Payments and points accrual/redemption are still unimplemented.
+- Complete production verification for the deployment branch. Payments and points accrual/redemption are still unimplemented.
 - Follow the [local setup](../README.md#run-locally) and the nearest `AGENTS.md` for the next feature. Start with a small test catalog and keep private images and runtime data local.

@@ -3,7 +3,9 @@ import type {FormEvent} from 'react';
 import {api, errorMessage} from './api';
 import type {AccountUser} from './types';
 
-export function AccountPage({user, onLogout}: {user: AccountUser; onLogout: () => void}) {
+export function AccountPage({user, onLogout, adminSignupEnabled = true}: {
+  user: AccountUser; onLogout: () => void; adminSignupEnabled?: boolean;
+}) {
   const [showMasterForm, setShowMasterForm] = useState(false);
   const [operation, setOperation] = useState<'master' | 'logout' | null>(null);
   const [error, setError] = useState('');
@@ -60,12 +62,12 @@ export function AccountPage({user, onLogout}: {user: AccountUser; onLogout: () =
         <div><dt>保有ポイント</dt><dd>{user.points.toLocaleString('ja-JP')} pt</dd></div>
         {user.role === 'admin' && <div><dt>権限</dt><dd>管理者</dd></div>}
       </dl>
-      {user.role === 'admin' && <button type="button" className="secondary master-toggle"
+      {adminSignupEnabled && user.role === 'admin' && <button type="button" className="secondary master-toggle"
         aria-expanded={showMasterForm} aria-controls={showMasterForm ? 'master-password-form' : undefined}
         disabled={operation !== null} onClick={toggleMasterForm}>
         {showMasterForm ? 'キャンセル' : 'マスターパスワード変更'}
       </button>}
-      {user.role === 'admin' && showMasterForm && (
+      {adminSignupEnabled && user.role === 'admin' && showMasterForm && (
         <form id="master-password-form" className="account-form master-form" onSubmit={changeMaster}>
           <fieldset disabled={operation !== null}>
             <label>現在のパスワード

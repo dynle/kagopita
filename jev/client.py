@@ -6,6 +6,7 @@ This is not a trained object detector or a claim of complete basket visibility.
 
 import json
 import math
+from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
@@ -38,14 +39,17 @@ class JevClient:
         self.transport = transport
         self.localize = localize
 
-    def recognize(self, frame: bytes, products: list[Product], image_dir: Path) -> dict:
+    def recognize(self, frame: bytes, products: list[Product],
+                  image_dir: Path | Callable[[str], bytes], *, before_request=None) -> dict:
         if not self.configured:
             raise RecognitionError(self.configuration_error)
         if not products:
             raise RecognitionError("Register product photos and prices first.")
         if len(products) > self.max_products:
             raise RecognitionError(f"This recognition trial supports up to {self.max_products} product types.")
-        if any(not product.image_name or not (image_dir / product.image_name).is_file() for product in products):
+        if any(not product.image_name or
+               (isinstance(image_dir, Path) and not (image_dir / product.image_name).is_file())
+               for product in products):
             raise RecognitionError("Some products are missing reference photos. Add them in the catalog.")
         frame_ref = str(uuid4())
         assets = {frame_ref: {"type": "image", "part": "frame"}}
@@ -68,8 +72,9 @@ class JevClient:
             for product in products:
                 reference = str(uuid4())
                 assets[reference] = {"type": "image", "part": product.id}
-                files.append((product.id, (product.image_name,
-                                          (image_dir / product.image_name).read_bytes(), "image/jpeg")))
+                photo = ((image_dir / product.image_name).read_bytes()
+                         if isinstance(image_dir, Path) else image_dir(product.image_name))
+                files.append((product.id, (product.image_name, photo, "image/jpeg")))
                 state["catalog"].append({"id": product.id, "name": product.name, "reference": reference})
                 questions[product.id] = {
                     "type": "choice",
@@ -88,6 +93,8 @@ class JevClient:
         # Multipart avoids base64 expansion. Keep the prototype below API request limits.
         if sum(len(file[1][1]) for file in files) + len(json.dumps(payload).encode()) > 30 * 1024 * 1024:
             raise RecognitionError("The images exceed the recognition request size limit.")
+        if before_request:
+            before_request()
         result = self._request(payload, files)
         decision = parse_result(result, products)
         decision.update(detections=[], localization_warnings=[], api_calls=1)

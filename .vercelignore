@@ -1,0 +1,12 @@
+.env
+.env.*
+.venv/
+.local-tls/
+.serena/
+.codegraph/
+database/data/
+evaluation-data/
+openjev/
+node_modules/
+web/frontend/node_modules/
+web/dist/

@@ -5,7 +5,10 @@ import type {AccountUser} from './types';
 
 type UserResponse = {user: AccountUser};
 
-export function LoginScreen({onSignIn}: {onSignIn: (user: AccountUser) => void}) {
+export function LoginScreen({onSignIn, adminSignupEnabled = true}: {
+  onSignIn: (user: AccountUser) => void;
+  adminSignupEnabled?: boolean;
+}) {
   const [signingUp, setSigningUp] = useState(false);
   const [admin, setAdmin] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -66,10 +69,10 @@ export function LoginScreen({onSignIn}: {onSignIn: (user: AccountUser) => void})
             <label>パスワード（確認）
               <input name="confirm_password" type="password" autoComplete="new-password" minLength={8} maxLength={128} required />
             </label>
-            <label className="admin-check">
+            {adminSignupEnabled && <label className="admin-check">
               <input type="checkbox" checked={admin} onChange={event => setAdmin(event.target.checked)} />
               管理者として登録
-            </label>
+            </label>}
             {admin && <label>マスターパスワード
               <input name="master_password" type="password" autoComplete="off" maxLength={128} required />
             </label>}

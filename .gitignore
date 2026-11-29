@@ -235,3 +235,6 @@ evaluation-data/
 
 # Optional upstream OpenJev checkout used for local inference
 /openjev/
+
+# Vercel project link and build output
+/.vercel/
