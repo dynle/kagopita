@@ -11,8 +11,8 @@ jev/                 Jev requests, response validation, evaluation and pricing
 web/                 FastAPI server
   frontend/          Responsive React and TypeScript app built with Vite
   dist/              Generated frontend assets (ignored by Git)
-database/            Product schema, local CSV, and hosted Postgres storage
-  data/              Local catalog and product photos (ignored by Git)
+database/            Product schema, Postgres storage, and CSV migration tools
+  data/              Legacy CSV and photo migration source (ignored by Git)
 tests/               Storage, pricing, validation and Jev contract tests
 docs/                Development plan and evaluation guide
 .env.example         Server environment settings
@@ -31,17 +31,19 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.lock
 python -m pip install --no-deps -e .
-cp .env.example .env
-python -m uvicorn web.app:create_app --factory --reload --env-file .env --host 127.0.0.1 --port 8000
+test -f .env || cp .env.example .env
+# Fill in the shared Supabase settings in .env if this is a new checkout.
+python -m uvicorn web.app:create_app --factory --reload --env-file .env --no-proxy-headers --host 127.0.0.1 --port 8000
 ```
 
 Open the [app](http://127.0.0.1:8000) to register products and enter quantities manually. FastAPI also serves [interactive API documentation](http://127.0.0.1:8000/docs). For frontend development, keep the backend on port 8000 and run `npm run dev --prefix web/frontend`. Vite serves the app locally on port 5173 and proxies API requests to the backend.
 
 ### Accounts
 
-Use **会員登録** to create a member account. To create an administrator, select **管理者として登録** and enter the initial master password, `1234`. After signing in, open the account icon and change the master password before sharing the app. Only admins can open or edit the product master. Accounts start at zero points.
-
-`database/data/users.csv` stores account details and salted password hashes. The rotated master password hash is stored separately in `database/data/admin-master.hash`. Sessions expire after 12 hours or when the one-worker server restarts. Use HTTPS on other devices.
+The Mac and Vercel use the same Supabase accounts. Sign in with your existing
+account or use **会員登録** to create a member account. Accounts start at zero
+points. Existing admins can manage the product catalog. Sessions last 12 hours.
+Use HTTPS on other devices.
 
 ### Camera controls
 
@@ -111,7 +113,7 @@ integrated terminal.
 4. On **iPhone/iPad**, open the certificate, install the downloaded profile under **Settings → General → VPN & Device Management**, then enable full trust for that certificate under **Settings → General → About → Certificate Trust Settings**. See [Apple's certificate trust instructions](https://support.apple.com/en-us/102390). On **Android**, install the file as a **CA certificate** in system security settings. The menu location varies by device and managed-device policy.
 5. Open the printed `https://<Mac-IP>:8443` address in Safari or Chrome. The connection must be trusted without a certificate warning. Open **Check basket → Start camera** and grant access. With OpenJev running and one to seven products with reference photos registered, tap the white shutter button.
 
-The desktop app can continue to use `http://127.0.0.1:8000` and OpenJev stays on `http://127.0.0.1:8080`. The HTTPS server serves both the web app and its API on port 8443. Stop the desktop server before editing the same catalog on mobile, or give the HTTPS session a separate catalog with `KAGOPITA_DATA_DIR=database/data/mobile bash scripts/mobile-https.sh 192.168.1.23`. The CSV store is designed for one writing process per catalog.
+The desktop app can continue to use `http://127.0.0.1:8000` and OpenJev stays on `http://127.0.0.1:8080`. The HTTPS server serves both the web app and its API on port 8443. Both Mac entry points share the Supabase catalog and accounts with Vercel.
 
 If the Wi-Fi address changes, restart the launcher with the new address. It issues a certificate for the new IP using the same CA. If the page loads but the camera does not start, check browser and operating-system camera permissions. On plain HTTP, use **Choose photo**. See [browser camera access requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
 
@@ -128,7 +130,7 @@ If the Wi-Fi address changes, restart the launcher with the new address. It issu
 | `ITEM_IMAGE` | イメージ名称 | Stored filename. Upload a JPEG or PNG up to 8 MB. CSV imports can leave it empty. |
 | `CREATED_AT` | Creation time | Generated at registration. |
 
-On startup the app migrates a legacy product CSV to these headers and keeps the original file under `database/data/backups/`. Product IDs, JANs, photos and timestamps are preserved.
+These headers describe the legacy migration source and the admin CSV export. Product IDs, JANs, photos and timestamps are preserved during migration.
 
 The catalog also stores an internal ID and creation time. JAN validation checks digits and length only. Department and category share one field pending confirmation of the POS schema.
 
@@ -161,13 +163,19 @@ Uncertain counts, unfamiliar products or suspected occlusion can produce a parti
 
 ## Storage and backup
 
-Products are stored in `database/data/products.csv` and photos in `database/data/images/`. The server corrects orientation, scales the longest edge to at most 1280 pixels, converts photos to JPEG and removes EXIF metadata. The web checkout does not save basket frames to disk.
+The Mac and Vercel store products and accounts in Supabase and product photos
+in a private Supabase Storage bucket. Product photos are normalized to JPEG,
+with EXIF stripped. The checkout does not save basket frames to disk.
+The old CSV files under `database/data/` are a migration source.
 
-CSV writes use atomic replacement and a process-local lock. Run **one Uvicorn worker**. Multiple workers or servers require a transactional database. Stop the server before editing the CSV directly.
+To view live rows, open **Supabase Products.webloc** or **Supabase Accounts.webloc**
+in Finder from the `database` folder. The shortcuts open the Supabase dashboard
+and require a project sign-in. Use the Kagopita admin screen to manage products
+and attach photos.
 
-The CSV export is for spreadsheet viewing. Some values have an apostrophe prefix to preserve leading zeros and prevent formula execution. It includes internal columns and photo filenames, uses a different format from the import template, and omits the images. Back up the entire data directory for recovery.
-
-Before a bulk import changes an existing catalog, the server saves its previous contents to `database/data/backups/products-<unique-id>.csv`. Replacing a photo retains older files so backup references still work. To restore, stop the server, copy the chosen backup to `products.csv` and retain the images directory. Old photos and backups require manual cleanup. Single-product edits do not create separate CSV backups.
+The admin CSV export provides a spreadsheet snapshot. It preserves leading zeros
+and omits the images. Use the separate CSV import template for bulk changes
+and keep a snapshot before editing many products.
 
 ## Verification
 

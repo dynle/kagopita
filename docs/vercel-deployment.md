@@ -2,8 +2,9 @@
 
 The `deploy/vercel-supabase` branch keeps React and FastAPI on the same origin.
 Vercel runs `app:app` from the repository root and builds the frontend with npm.
-Local development still uses `python run_local.py`, CSV storage, and the model
-selected on that device. Use Vercel Hobby and Supabase Free. TypeSafe usage is
+The Mac launcher `python run_local.py` uses the same Supabase project and
+retains the model selected on that device. OpenJev recognition runs on the Mac.
+Hosted Jev recognition uses the shared daily limits. Use Vercel Hobby and Supabase Free. TypeSafe usage is
 billed separately. [TypeSafe pricing](https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost)
 
 ## Connect and migrate
@@ -50,6 +51,5 @@ billed separately. [TypeSafe pricing](https://help.typesafe.ai/articles/51872021
 The Vercel deployment caps photo requests at 4 MiB including multipart overhead. Kagopita
 enforces a daily total of 30 recognitions for the site and 10 per account,
 resetting at midnight in Japan. Manual pricing is still available at the limit.
-The account master password is local-only. The deployed administrator role is
-preserved by migration. Cloud CSV commits are transactional. Use an admin CSV
+Supabase accounts use the administrator roles preserved by migration. Cloud CSV commits are transactional. Use an admin CSV
 export before bulk changes when a separate snapshot is needed.

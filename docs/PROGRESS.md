@@ -11,7 +11,10 @@
   hosted Postgres and private Storage. `database/migrate_cloud.py` initializes
   the hosted stores and copies local data without replacing existing records.
 - `web/app.py`, `web/auth.py`, and `web/frontend/src/` enforce deployed
-  restrictions and keep local CSV and OpenJev behavior. `tests/test_cloud.py`
+  restrictions. The Mac now shares the Supabase catalog, photos, and accounts
+  with Vercel while retaining Local OpenJev. Legacy CSVs remain a migration
+  source. The `database` folder has Finder links to the live tables.
+  `tests/test_cloud.py`
   checks cross-instance persistence, permissions, and daily limits against
   local Postgres with mocked external services. Verification passed with 94
   Python tests, 15 frontend tests, and a local Vercel production build.
@@ -37,7 +40,7 @@ The local application baseline on November 28, 2026 was `main` at `a37c432`.
 ## Decisions that affect the next change
 
 - Use the catalog to price validated counts. Each capture replaces the previous estimate. One overhead frame can miss a fully hidden item, so the total remains reviewable.
-- Local account and catalog writes use CSV, and local sessions live in memory. See [storage and backup](../README.md#storage-and-backup). Vercel uses the hosted stores and TypeSafe Jev.
+- The Mac and Vercel share Supabase for account and catalog writes. See [storage and backup](../README.md#storage-and-backup). TypeSafe Jev usage counts are shared, and Local OpenJev runs on the Mac.
 
 ## Latest application changes
 
