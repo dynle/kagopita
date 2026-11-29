@@ -1,4 +1,5 @@
 import io
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -111,7 +112,7 @@ def test_migration_auth_photos_and_drafts_across_instances(cloud, jpeg, private_
 
     cloud_options = {"base_url": "https://kagopita.example.test"}
     files = {"photo": ("image.jpg", jpeg, "image/jpeg")}
-    with TestClient(create_app(cloud=make_store(cloud, transport)), **cloud_options) as first:
+    with TestClient(create_app(cloud=make_store(cloud, transport), vercel=True), **cloud_options) as first:
         forwarded = {"host": "internal", "x-forwarded-host": "kagopita.example.test",
                      "x-forwarded-proto": "https"}
         rejected = login(first, "admin", headers={**forwarded, "origin": "https://other.example.test"})
@@ -146,7 +147,7 @@ def test_migration_auth_photos_and_drafts_across_instances(cloud, jpeg, private_
         cookies = first.cookies
 
     # A new application instance can read the old session and commit the old preview.
-    with TestClient(create_app(cloud=make_store(cloud, transport)), cookies=cookies, **cloud_options) as second:
+    with TestClient(create_app(cloud=make_store(cloud, transport), vercel=True), cookies=cookies, **cloud_options) as second:
         assert second.get("/api/auth/session").json() == {
             "user": admin, "admin_signup_enabled": False, "photo_max_bytes": CLOUD_UPLOAD_BYTES,
         }
@@ -236,7 +237,7 @@ def test_recognition_reserves_once_before_hosted_call(cloud, jpeg, private_stora
         }})
 
     jev = JevClient("test-only", transport=httpx.MockTransport(hosted_request))
-    with TestClient(create_app(recognizer=jev, cloud=make_store(cloud, transport)),
+    with TestClient(create_app(recognizer=jev, cloud=make_store(cloud, transport), vercel=True),
                     base_url="https://kagopita.example.test") as client:
         assert login(client, "Member").status_code == 200
         assert client.post("/api/basket/recognize", files={"photo": ("broken.jpg", b"broken")}).status_code == 422
@@ -251,3 +252,66 @@ def test_recognition_reserves_once_before_hosted_call(cloud, jpeg, private_stora
         assert blocked.json()["detail"] == "Member daily recognition limit reached."
         assert len(calls) == 1
         assert client.post("/api/basket/quote", json={"items": [{"product_id": product.id, "quantity": 1}]}).status_code == 200
+
+
+def test_mac_launcher_shares_catalog_with_vercel_and_keeps_openjev(
+    cloud, jpeg, private_storage, tmp_path, monkeypatch,
+):
+    from jev.openjev import OpenJevClient
+    from web.images import MAX_UPLOAD_BYTES
+
+    transport, _ = private_storage
+    catalog = Catalog(tmp_path)
+    catalog.path.write_text(",".join(Catalog.fields) + "\n", encoding="utf-8")
+    Accounts(tmp_path).register(name="Test admin", login_id="Admin", password=PASSWORD,
+                                admin=True, master_password="1234")
+    initializer = make_store(cloud, transport)
+    with initializer.photos.client, initializer.pool:
+        migrate(initializer, tmp_path)
+
+    def openjev_request(request):
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={})
+        payload = json.loads(request.content)
+        assert len(payload["images"]) == 2
+        answers = {}
+        for key, question in payload["questions"].items():
+            choice = "clear" if key == "visibility" else "1"
+            answers[key] = {"type": "choice", "choice": choice, "confidence": 1.0,
+                            "probabilities": {option: float(option == choice) for option in question["criteria"]}}
+        return httpx.Response(200, json={"model": payload["model"], "answers": answers})
+
+    openjev = OpenJevClient("http://127.0.0.1:8080", transport=httpx.MockTransport(openjev_request))
+    monkeypatch.setattr("web.app.openjev_from_env", lambda: openjev)
+    monkeypatch.setenv("KAGOPITA_RECOGNIZER", "openjev")
+
+    def cloud_from_env(*, require_config):
+        assert require_config
+        return make_store(cloud, transport)
+
+    monkeypatch.setattr(CloudStore, "from_env", staticmethod(cloud_from_env))
+    with TestClient(create_app(), base_url="http://127.0.0.1:8000", client=("127.0.0.1", 8001)) as mac:
+        response = login(mac, "admin")
+        assert response.status_code == 200
+        assert "Secure" not in response.headers["set-cookie"]
+        assert mac.get("/api/auth/session").json()["user"]["role"] == "admin"
+        status = mac.get("/api/status").json()
+        assert status["photo_max_bytes"] == MAX_UPLOAD_BYTES
+        assert status["recognition_provider"] == "openjev"
+        assert status["recognition_models"]["openjev"]["available"] is True
+        files = {"photo": ("image.jpg", jpeg, "image/jpeg")}
+        added = mac.post("/api/products", data=ITEM.model_dump(), files=files)
+        assert added.status_code == 201
+        result = mac.post("/api/basket/recognize", files=files)
+        assert result.status_code == 200
+        assert result.json()["source"] == "openjev"
+        assert result.json()["total_jpy"] == ITEM.price_jpy
+
+    with TestClient(create_app(cloud=make_store(cloud, transport), vercel=True),
+                    base_url="https://kagopita.example.test") as deployed:
+        assert login(deployed, "admin").status_code == 200
+        assert deployed.get("/api/products").json() == [{**added.json(), "photo_ready": True}]
+        assert deployed.get(f"/api/products/{added.json()['id']}/photo").status_code == 200
+
+    with connect(cloud) as conn:
+        assert conn.execute("select count(*) from kagopita.recognition_usage").fetchone() == (0,)

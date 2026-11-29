@@ -49,6 +49,6 @@ if [[ -f .env ]]; then
   env_args=(--env-file .env)
 fi
 
-exec "$python" -m uvicorn web.app:create_app --factory --workers 1 \
+exec "$python" -m uvicorn web.app:create_app --factory --workers 1 --no-proxy-headers \
   --host "$ip" --port 8443 --ssl-certfile "$cert" --ssl-keyfile "$key" \
   ${env_args[@]+"${env_args[@]}"}

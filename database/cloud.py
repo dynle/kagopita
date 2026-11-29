@@ -88,10 +88,15 @@ class CloudStore:
         self.imports = CloudDrafts(self)
 
     @classmethod
-    def from_env(cls):
-        return cls(os.getenv("KAGOPITA_DATABASE_URL", ""),
-                   PrivatePhotos(os.getenv("KAGOPITA_SUPABASE_URL") or "https://unused.invalid",
-                                 os.getenv("KAGOPITA_SUPABASE_SECRET_KEY", "")))
+    def from_env(cls, *, require_config=False):
+        names = ("KAGOPITA_DATABASE_URL", "KAGOPITA_SUPABASE_URL", "KAGOPITA_SUPABASE_SECRET_KEY")
+        settings = {name: os.getenv(name, "").strip() for name in names}
+        missing = [name for name, value in settings.items() if not value]
+        if require_config and missing:
+            raise RuntimeError("Configure Supabase in .env. Missing: " + ", ".join(missing))
+        return cls(settings["KAGOPITA_DATABASE_URL"],
+                   PrivatePhotos(settings["KAGOPITA_SUPABASE_URL"] or "https://unused.invalid",
+                                 settings["KAGOPITA_SUPABASE_SECRET_KEY"]))
 
     @contextmanager
     def catalog_write(self):

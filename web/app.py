@@ -23,7 +23,11 @@ from web.auth import setup_auth
 from web.images import CLOUD_UPLOAD_BYTES, MAX_UPLOAD_BYTES, PhotoRequestLimit, normalize_image
 
 
-def create_app(data_dir: Path | None = None, recognizer=None, *, cloud: CloudStore | None = None) -> FastAPI:
+def create_app(data_dir: Path | None = None, recognizer=None, *,
+               cloud: CloudStore | None = None, vercel: bool = False) -> FastAPI:
+    if cloud is None and data_dir is None:
+        cloud = CloudStore.from_env(require_config=True)
+
     @asynccontextmanager
     async def lifespan(app):
         if cloud:
@@ -36,22 +40,23 @@ def create_app(data_dir: Path | None = None, recognizer=None, *, cloud: CloudSto
                 cloud.photos.client.close()
 
     app = FastAPI(title="Kagopita", version="0.1.0", lifespan=lifespan,
-                  docs_url=None if cloud else "/docs", redoc_url=None if cloud else "/redoc",
-                  openapi_url=None if cloud else "/openapi.json")
+                  docs_url=None if vercel else "/docs", redoc_url=None if vercel else "/redoc",
+                  openapi_url=None if vercel else "/openapi.json")
     if cloud:
         catalog, accounts, imports = cloud.catalog, cloud.accounts, cloud.imports
-        app.add_middleware(PhotoRequestLimit, limit=CLOUD_UPLOAD_BYTES)
 
         @app.exception_handler(OperationalError)
         @app.exception_handler(PhotoUnavailable)
         async def store_unavailable(request, exc):
             return JSONResponse({"detail": "Cloud storage is temporarily unavailable."}, status_code=503)
     else:
-        catalog = Catalog(data_dir or Path(os.getenv("KAGOPITA_DATA_DIR", "database/data")))
+        catalog = Catalog(data_dir)
         catalog.migrate_headers()
         accounts, imports = Accounts(catalog.directory), ImportDrafts(catalog)
-    photo_limit = CLOUD_UPLOAD_BYTES if cloud else MAX_UPLOAD_BYTES
-    default_provider = "jev" if cloud else os.getenv("KAGOPITA_RECOGNIZER", "jev").strip().lower()
+    if vercel:
+        app.add_middleware(PhotoRequestLimit, limit=CLOUD_UPLOAD_BYTES)
+    photo_limit = CLOUD_UPLOAD_BYTES if vercel else MAX_UPLOAD_BYTES
+    default_provider = "jev" if vercel else os.getenv("KAGOPITA_RECOGNIZER", "jev").strip().lower()
     if default_provider not in {"openjev", "jev"}:
         raise ValueError("KAGOPITA_RECOGNIZER must be openjev or jev.")
     providers = {
@@ -61,14 +66,14 @@ def create_app(data_dir: Path | None = None, recognizer=None, *, cloud: CloudSto
             localize=os.getenv("KAGOPITA_JEV_OUTLINES", "1").strip() == "1",
         ),
     }
-    if not cloud:
+    if not vercel:
         providers["openjev"] = openjev_from_env()
     if recognizer is not None:
         providers[default_provider] = recognizer
     recognition_lock = Lock()
     static = Path(__file__).parent / "dist"
     app.state.catalog = catalog
-    auth = setup_auth(app, accounts, cloud)
+    auth = setup_auth(app, accounts, cloud, vercel=vercel)
     signed_in = [Depends(auth.require_user)]
     admin_only = [Depends(auth.require_admin)]
 
@@ -76,10 +81,10 @@ def create_app(data_dir: Path | None = None, recognizer=None, *, cloud: CloudSto
     async def same_origin_write_guard(request, call_next):
         # Restrict cross-site requests before account or catalog mutations.
         origin = request.headers.get("origin")
-        if cloud and request.headers.get("x-forwarded-proto") == "https":
+        if vercel and request.headers.get("x-forwarded-proto") == "https":
             request.scope["scheme"] = "https"
         # Vercel may replace Host during proxying. Use its public host for Origin checks.
-        forwarded_host = request.headers.get("x-forwarded-host") if cloud else None
+        forwarded_host = request.headers.get("x-forwarded-host") if vercel else None
         expected_origin = (f"{request.scope['scheme']}://{forwarded_host}"
                            if forwarded_host else str(request.base_url).rstrip("/"))
         if request.method not in {"GET", "HEAD", "OPTIONS"} and (
@@ -105,7 +110,7 @@ def create_app(data_dir: Path | None = None, recognizer=None, *, cloud: CloudSto
             max_products = JEV_MAX_PRODUCTS if name == "jev" else OPENJEV_MAX_PRODUCTS
             models[name] = {"configured": configured, "available": reason is None,
                             "reason": reason, "max_products": getattr(provider, "max_products", max_products)}
-        if cloud:
+        if vercel:
             models["openjev"] = {"configured": False, "available": False, "disabled": True,
                                  "reason": "Local OpenJev is disabled on this deployment.",
                                  "max_products": OPENJEV_MAX_PRODUCTS}
@@ -214,7 +219,7 @@ def create_app(data_dir: Path | None = None, recognizer=None, *, cloud: CloudSto
             photo.file.close()
             raise HTTPException(403, "Local OpenJev is disabled on this deployment.")
         recognizer_for_request = providers[provider_name]
-        if not cloud and not recognition_lock.acquire(blocking=False):
+        if not vercel and not recognition_lock.acquire(blocking=False):
             photo.file.close()
             raise HTTPException(429, "A captured frame is already being analyzed.")
         started = time.monotonic()
@@ -230,8 +235,10 @@ def create_app(data_dir: Path | None = None, recognizer=None, *, cloud: CloudSto
                         raise HTTPException(429, reservation.notice)
                     limit_notice = reservation.notice
 
-                decision = recognizer_for_request.recognize(frame, snapshot, catalog.read_photo,
-                                                           before_request=reserve)
+                decision = recognizer_for_request.recognize(
+                    frame, snapshot, catalog.read_photo,
+                    before_request=reserve if provider_name == "jev" else None,
+                )
             else:
                 decision = recognizer_for_request.recognize(frame, snapshot, catalog.images)
             quote = price_basket(decision.pop("items"), snapshot)
@@ -259,7 +266,7 @@ def create_app(data_dir: Path | None = None, recognizer=None, *, cloud: CloudSto
             raise HTTPException(422, str(exc)) from exc
         finally:
             photo.file.close()
-            if not cloud:
+            if not vercel:
                 recognition_lock.release()
 
     @app.get("/")

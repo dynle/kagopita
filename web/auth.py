@@ -49,9 +49,10 @@ class MasterInput(BaseModel):
 
 
 class Auth:
-    def __init__(self, accounts: Accounts | CloudAccounts, cloud: CloudStore | None = None):
+    def __init__(self, accounts: Accounts | CloudAccounts, cloud: CloudStore | None = None, *, vercel=False):
         self.accounts = accounts
         self.cloud = cloud
+        self.vercel = vercel
         self.lock = Lock()
         self.sessions: OrderedDict[str, tuple[str, float]] = OrderedDict()
         self.attempts: dict[tuple[str, str], tuple[int, float]] = {}
@@ -82,7 +83,7 @@ class Auth:
                     self.sessions.popitem(last=False)
                 self.sessions[self._token_key(token)] = (user_id, now + SESSION_SECONDS)
         response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_SECONDS,
-                            httponly=True, secure=bool(self.cloud) or request.url.scheme == "https",
+                            httponly=True, secure=self.vercel or request.url.scheme == "https",
                             samesite="strict", path="/")
 
     def current_user(self, request: Request) -> dict | None:
@@ -118,9 +119,10 @@ class Auth:
         host = request.client.host if request.client else "unknown"
         if self.cloud:
             # Vercel overwrites this header at its edge.
-            forwarded = request.headers.get("x-vercel-forwarded-for", host)
+            if self.vercel:
+                host = request.headers.get("x-vercel-forwarded-for", host)
             try:
-                ip = str(ip_address(forwarded))
+                ip = str(ip_address(host))
             except ValueError:
                 ip = "0.0.0.0"
             if not self.cloud.allow_attempt(action, ip, maximum, IP_WINDOW):
@@ -154,8 +156,9 @@ def _require_secure_connection(request: Request) -> None:
         raise HTTPException(403, "Use HTTPS to sign in from another device.")
 
 
-def setup_auth(app: FastAPI, accounts: Accounts | CloudAccounts, cloud: CloudStore | None = None) -> Auth:
-    auth = Auth(accounts, cloud)
+def setup_auth(app: FastAPI, accounts: Accounts | CloudAccounts, cloud: CloudStore | None = None,
+               *, vercel=False) -> Auth:
+    auth = Auth(accounts, cloud, vercel=vercel)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
@@ -168,7 +171,9 @@ def setup_auth(app: FastAPI, accounts: Accounts | CloudAccounts, cloud: CloudSto
     def session(request: Request):
         result = {"user": auth.current_user(request)}
         if cloud:
-            result.update(admin_signup_enabled=False, photo_max_bytes=CLOUD_UPLOAD_BYTES)
+            result["admin_signup_enabled"] = False
+        if vercel:
+            result["photo_max_bytes"] = CLOUD_UPLOAD_BYTES
         return result
 
     @app.post("/api/auth/signup", status_code=201)
@@ -203,14 +208,14 @@ def setup_auth(app: FastAPI, accounts: Accounts | CloudAccounts, cloud: CloudSto
     def logout(request: Request, response: Response):
         auth.end_session(request)
         response.delete_cookie(SESSION_COOKIE, path="/", httponly=True,
-                               secure=bool(cloud) or request.url.scheme == "https", samesite="strict")
+                               secure=vercel or request.url.scheme == "https", samesite="strict")
         return {"user": None}
 
     @app.put("/api/auth/master-password", dependencies=[Depends(auth.require_admin)])
     def change_master(values: MasterInput, request: Request):
         _require_secure_connection(request)
         if cloud:
-            raise HTTPException(403, "The master password is only available locally.")
+            raise HTTPException(403, "The master password is unavailable for Supabase accounts.")
         auth.rate_limit(request, "master-change", 5)
         try:
             auth.password_operation(accounts.change_master, values.current_password, values.new_password)
