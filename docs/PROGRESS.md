@@ -2,9 +2,10 @@
 
 ## Vercel deployment branch
 
-- Implementation is on `deploy/vercel-supabase`. The production project is
-  planned as `kagopita`. Production URL and deployed commit are pending
-  Vercel sign-in and a Supabase Free project connection.
+- Production is served from [kagopita.vercel.app](https://kagopita.vercel.app)
+  by `dynle/kagopita` on Vercel Hobby. The deployed commit is
+  `30af2cbe07a312d6fcd278029a7cc7c77cdede88` on `deploy/vercel-supabase`,
+  tagged `v0.1.0-vercel.1`.
 - `app.py`, `vercel.json`, and `pyproject.toml` define the same-origin Vercel
   app and frontend build. `database/cloud.sql` and `database/cloud.py` provide
   hosted Postgres and private Storage. `database/migrate_cloud.py` initializes
@@ -14,9 +15,15 @@
   checks cross-instance persistence, permissions, and daily limits against
   local Postgres with mocked external services. Verification passed with 94
   Python tests, 15 frontend tests, and a local Vercel production build.
-- The migration source contains three products and three photos, one admin,
-  and one member. Complete migration, production verification, and tagging
-  using the [deployment guide](vercel-deployment.md).
+- Supabase Free stores the three migrated products and private photos, one
+  admin, and one member. The second migration added zero rows or photos.
+  The application connects through the Tokyo transaction pooler using the
+  schema-scoped `kagopita_app` role.
+- Production checks passed for member signup, admin and member permissions,
+  manual pricing, disabled OpenJev, and session, catalog, and CSV draft
+  persistence across redeployment. The HTTPS camera preview worked with a
+  simulated camera. Production smoke tests used temporary accounts and made
+  no paid Jev requests. See the [deployment guide](vercel-deployment.md).
 
 The local application baseline on November 28, 2026 was `main` at `a37c432`.
 
@@ -52,5 +59,5 @@ The local application baseline on November 28, 2026 was `main` at `a37c432`.
 ### Validation and launch
 
 - Build a labeled basket dataset to measure item counts, total accuracy, and latency. Use the [evaluation guide](evaluation.md) and [acceptance criteria](development-plan.md#phases-and-acceptance-criteria). The local count evaluator does not measure the full browser flow or outline quality.
-- Complete production verification for the deployment branch. Payments and points accrual/redemption are still unimplemented.
+- A real-device camera check on the production URL and a paid Jev spot check remain available for future validation. Payments and points accrual/redemption are still unimplemented.
 - Follow the [local setup](../README.md#run-locally) and the nearest `AGENTS.md` for the next feature. Start with a small test catalog and keep private images and runtime data local.
