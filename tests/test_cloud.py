@@ -85,8 +85,8 @@ def make_store(dsn, transport):
                       sslmode="disable")
 
 
-def login(client, login_id):
-    return client.post("/api/auth/login", json={"login_id": login_id, "password": PASSWORD})
+def login(client, login_id, **kwargs):
+    return client.post("/api/auth/login", json={"login_id": login_id, "password": PASSWORD}, **kwargs)
 
 
 def test_migration_auth_photos_and_drafts_across_instances(cloud, jpeg, private_storage, tmp_path):
@@ -112,7 +112,11 @@ def test_migration_auth_photos_and_drafts_across_instances(cloud, jpeg, private_
     cloud_options = {"base_url": "https://kagopita.example.test"}
     files = {"photo": ("image.jpg", jpeg, "image/jpeg")}
     with TestClient(create_app(cloud=make_store(cloud, transport)), **cloud_options) as first:
-        response = login(first, "admin")
+        forwarded = {"host": "internal", "x-forwarded-host": "kagopita.example.test",
+                     "x-forwarded-proto": "https"}
+        rejected = login(first, "admin", headers={**forwarded, "origin": "https://other.example.test"})
+        assert rejected.status_code == 403
+        response = login(first, "admin", headers={**forwarded, "origin": "https://kagopita.example.test"})
         assert response.json() == {"user": admin}
         assert "Secure" in response.headers["set-cookie"]
         assert "HttpOnly" in response.headers["set-cookie"]

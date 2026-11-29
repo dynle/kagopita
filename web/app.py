@@ -78,7 +78,10 @@ def create_app(data_dir: Path | None = None, recognizer=None, *, cloud: CloudSto
         origin = request.headers.get("origin")
         if cloud and request.headers.get("x-forwarded-proto") == "https":
             request.scope["scheme"] = "https"
-        expected_origin = str(request.base_url).rstrip("/")
+        # Vercel may replace Host during proxying. Use its public host for Origin checks.
+        forwarded_host = request.headers.get("x-forwarded-host") if cloud else None
+        expected_origin = (f"{request.scope['scheme']}://{forwarded_host}"
+                           if forwarded_host else str(request.base_url).rstrip("/"))
         if request.method not in {"GET", "HEAD", "OPTIONS"} and (
             (origin and origin != expected_origin)
             or request.headers.get("sec-fetch-site") == "cross-site"
