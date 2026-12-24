@@ -17,7 +17,6 @@ USER_FIELDS = (
     "USER_ID", "LOGIN_ID", "PASSWORD", "NAME", "POINTS", "ROLE",
     "CREATED_AT", "UPDATED_AT", "LAST_LOGIN_AT",
 )
-INITIAL_MASTER_PASSWORD = "1234"
 
 
 class DuplicateLogin(ValueError):
@@ -107,7 +106,8 @@ class Accounts:
         try:
             stored = self.master_path.read_text(encoding="utf-8").strip()
         except FileNotFoundError:
-            return hmac.compare_digest(password.encode("utf-8"), INITIAL_MASTER_PASSWORD.encode("utf-8"))
+            initial = os.getenv("KAGOPITA_INITIAL_MASTER_PASSWORD", "")
+            return bool(initial) and hmac.compare_digest(password.encode(), initial.encode())
         return _verify(password, stored)
 
     def register(self, *, name: str, login_id: str, password: str,

@@ -52,11 +52,17 @@ def test_accounts_store_hashes_and_revoke_old_sessions(tmp_path):
             assert updated["CREATED_AT"] == first["CREATED_AT"]
 
 
+def test_local_admin_signup_requires_configuration(tmp_path, monkeypatch):
+    monkeypatch.delenv("KAGOPITA_INITIAL_MASTER_PASSWORD")
+    with TestClient(create_app(tmp_path), base_url="https://testserver") as client:
+        assert client.post("/api/auth/signup", json={**MEMBER, "admin": True}).status_code == 403
+
+
 def test_only_admin_can_rotate_master_and_old_value_stops_working(tmp_path, sign_in_admin):
     app = create_app(tmp_path)
     with TestClient(app, base_url="https://testserver") as admin, TestClient(app, base_url="https://testserver") as member:
         assert member.post("/api/auth/signup", json=MEMBER).status_code == 201
-        change = {"current_password": "1234", "new_password": "new-master-secret"}
+        change = {"current_password": "fixture-master", "new_password": "new-master-secret"}
         assert member.put("/api/auth/master-password", json=change).status_code == 403
         unauthorized = {**MEMBER, "login_id": "new-admin", "admin": True, "master_password": "bad"}
         assert member.post("/api/auth/signup", json=unauthorized).status_code == 403
@@ -68,7 +74,7 @@ def test_only_admin_can_rotate_master_and_old_value_stops_working(tmp_path, sign
 
     with TestClient(create_app(tmp_path), base_url="https://testserver") as restarted:
         payload = {**MEMBER, "login_id": "new-admin", "admin": True}
-        assert restarted.post("/api/auth/signup", json={**payload, "master_password": "1234"}).status_code == 403
+        assert restarted.post("/api/auth/signup", json={**payload, "master_password": "fixture-master"}).status_code == 403
         created = restarted.post("/api/auth/signup", json={**payload, "master_password": change["new_password"]})
         assert created.status_code == 201 and created.json()["user"]["role"] == "admin"
 
