@@ -2,13 +2,15 @@
 
 ## Public README demo
 
-The public release reached `main` at `efc2b14`. The [README demo](../README.md#demo)
-uses live production screenshots in `docs/demo/`. One photo request returned
-a partial two-item estimate of ¥334. The five-item ¥748 example uses manual
-quantities. The walkthrough also covers the administrator product list.
-Keep the original JPEG, session data and account credentials out of Git.
-The demo covers file upload. Physical camera and email approval verification
-are separate checks.
+The [README demo](../README.md#demo) and `docs/demo/` show the ten-product
+catalog. The deployed photo request returned HTTP 503 after Jev rejected
+the input with HTTP 400. A direct replay confirmed `max_tokens_exceeded`.
+A local run with the same photo, live catalog and hosted Jev 1.14 used
+`TypeSafe-Danger-Zone-Long-Context: true` on count and location requests for
+this demo only. Jev counted six items for ¥1,353 and flagged uncertainty.
+Adding sliced cheese manually raised the seven-item total to ¥1,651.
+The production client still uses default context. See the [provider limits](https://docs.typesafe.ai/models#long-context)
+before changing the adapter. Keep original photos and credentials out of Git.
 
 ## Public release preparation
 

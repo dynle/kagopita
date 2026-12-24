@@ -13,7 +13,7 @@ Sign in to the project’s provider accounts to use these dashboards.
 
 ## Demo
 
-[Open Kagopita](https://kagopita.vercel.app/) to estimate a basket total from a photo. This walkthrough uses the live Japanese interface and the store’s tax-inclusive prices.
+[Open Kagopita](https://kagopita.vercel.app/) to estimate a basket total from a photo. This walkthrough shows how to check Jev’s estimate and correct a missed item using the store’s tax-inclusive prices.
 
 ### 1. Sign in
 
@@ -27,28 +27,46 @@ On **お会計**, select **写真を選ぶ** to upload a JPEG or PNG. Recognitio
 
 <img src="docs/demo/photo-controls.png" width="660" alt="Checkout controls with カメラ起動 on the left and 写真を選ぶ on the right">
 
-### 3. Review the estimate
+### 3. Review Jev’s estimate
 
-TypeSafe Jev counted one cola (¥80) and one pasta item (¥254). The red outline marks the pasta box. **一部未確認** means some quantities still need checking, so **¥334** is a partial estimate. Compare **商品明細** with the basket and review the items in the yellow notice.
+With the catalog expanded from six to ten products, **TypeSafe Jev counted six items for ¥1,353** in the same basket photo. The earlier run counted two items for ¥334.
 
-![Live recognition result with the pasta outlined in red, two items on the receipt, a ¥334 estimate and quantity warnings](docs/demo/basket-estimate.png)
+The outline marks the pasta sauce. Check **商品明細** for the full list of counted items. **一部未確認** means some quantities still need review. In this run, the yellow notice flagged the sliced cheese (スライスチーズ), which was partly hidden beside the cola.
 
-### 4. Adjust the quantities and recalculate
+![Kagopita showing the outlined pasta sauce, a six-item Jev estimate of ¥1,353 and a warning to check the sliced cheese](docs/demo/basket-estimate.png)
 
-Expand **数量を手入力** below the receipt. To reproduce this five-item example, keep the cola and pasta at one each. Set Waffle, barley tea (麦茶) and natto (納豆) to one each, then select **合計を計算**. You can also enter quantities without uploading a photo.
+> **Test setup** · The recognition screenshots come from a local run of Kagopita using the live catalog and hosted Jev with [long context](https://docs.typesafe.ai/models#long-context) enabled. On the Vercel site, the basket photo and ten reference photos exceeded Jev’s default token limit. If you see HTTP 400, enter the quantities manually.
 
-| Enter quantities | Check the total |
+### 4. Add the missed item and recalculate
+
+Expand **数量を手入力** below the receipt. Keep the six quantities Jev filled in, change **スライスチーズ** from **0** to **1**, then select **合計を計算**. The receipt switches to **手入力の合計** and shows **¥1,651 including tax**.
+
+| Enter one pack of sliced cheese | Check the seven-item receipt |
 | --- | --- |
-| <img src="docs/demo/quantities.png" width="300" alt="Manual quantity form with five products set to one and the cleaner set to zero"> | <img src="docs/demo/manual-total.png" width="346" alt="Five-item receipt showing a tax-inclusive manual total of ¥748"> |
+| <img src="docs/demo/quantities.png" width="300" alt="Quantity form with the six Jev items and one pack of sliced cheese entered on the last row"> | <img src="docs/demo/manual-total.png" width="314" alt="Seven-item receipt with sliced cheese at ¥298 and a tax-inclusive total of ¥1,651"> |
 
-**手入力の合計** shows **¥748** including tax. The waffle (¥200), barley tea (¥106) and natto (¥108) added ¥414 to the estimate. The demo ends at the price check. Kagopita does not process payments.
+| Product | Quantity | Price including tax |
+| --- | ---: | ---: |
+| Natto (納豆) | 1 | ¥108 |
+| Cola (コーラー) | 1 | ¥80 |
+| Pasta sauce (パスタ) | 1 | ¥254 |
+| Tissues (ティッシュ) | 1 | ¥198 |
+| Bean sprouts (もやし) | 1 | ¥19 |
+| Packaged rice (レトルトご飯) | 1 | ¥694 |
+| **Jev estimate** | **6** | **¥1,353** |
+| Sliced cheese (スライスチーズ), added by hand | 1 | ¥298 |
+| **Corrected total** | **7** | **¥1,651** |
+
+If the receipt starts empty, set each of the seven products above to one and leave the other three at zero. Check beneath overlapping packages before accepting the count. Kagopita does not process payments.
 
 <details>
-<summary>Administrator view · Browse the product catalog</summary>
+<summary>Administrator view · Browse all 10 products</summary>
 
-Open **商品マスター** to search by product name or JAN code. The **商品一覧** list shows the photos and prices used at checkout. Select **編集** to edit a product or **写真変更** to replace its reference photo.
+Open **商品マスター** and scroll through **商品一覧** to compare the product photos and prices with the basket. Use **商品検索** to find a product by name or JAN code.
 
-<img src="docs/demo/product-list.png" width="480" alt="Kagopita product list with search, product thumbnails, tax-inclusive prices and editing controls">
+| First five products | Next five products |
+| --- | --- |
+| <img src="docs/demo/product-list.png" width="360" alt="First half of the ten-product catalog, from waffle to cola"> | <img src="docs/demo/more-products.png" width="360" alt="Second half of the catalog with pasta sauce, tissues, bean sprouts, packaged rice and sliced cheese"> |
 
 </details>
 
