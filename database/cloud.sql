@@ -45,3 +45,11 @@ create table if not exists kagopita.recognition_usage (
     count integer not null,
     primary key (day, subject)
 );
+
+-- Pending credentials cannot be used by the login or session queries.
+create table if not exists kagopita.pending_signups (
+    login_key text primary key,
+    token_hash text unique not null,
+    account jsonb not null,
+    expires_at timestamptz not null
+);

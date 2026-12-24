@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from database.accounts import (
-    DuplicateLogin, InvalidCredentials, InvalidMasterPassword, _hash, _now,
+    DuplicateLogin, InvalidCredentials, _hash, _now,
     _public_user, _verify,
 )
 from database.catalog import CatalogChanged, apply_rows, export_products, preview_rows, validate_import_rows, version_of
@@ -247,20 +247,35 @@ class CloudAccounts:
             insert into kagopita.accounts values (%s, %s, %s) on conflict do nothing returning user_id
             """, (row["USER_ID"], row["LOGIN_ID"].casefold(), Jsonb(row))).fetchone() is not None
 
-    def register(self, *, name: str, login_id: str, password: str,
-                 admin: bool, master_password: str) -> dict:
-        if admin:
-            raise InvalidMasterPassword
+    def request_signup(self, name: str, login_id: str, password: str, token_hash: str) -> None:
         now = _now()
         row = {
             "USER_ID": uuid4().hex, "LOGIN_ID": login_id, "PASSWORD": _hash(password),
             "NAME": name, "POINTS": "0", "ROLE": "member",
-            "CREATED_AT": now, "UPDATED_AT": now, "LAST_LOGIN_AT": now,
+            "CREATED_AT": now, "UPDATED_AT": now, "LAST_LOGIN_AT": "",
         }
+        key = login_id.casefold()
         with self.store.pool.connection() as conn:
-            if not self.insert(conn, row):
+            conn.execute("delete from kagopita.pending_signups where expires_at <= now()")
+            if not conn.execute("""
+                insert into kagopita.pending_signups
+                select %s, %s, %s, now() + interval '24 hours'
+                where not exists (select 1 from kagopita.accounts where login_key = %s)
+                on conflict do nothing returning login_key
+                """, (key, token_hash, Jsonb(row), key)).fetchone():
                 raise DuplicateLogin
-        return _public_user(row)
+
+    def cancel_signup(self, token_hash: str) -> None:
+        with self.store.pool.connection() as conn:
+            conn.execute("delete from kagopita.pending_signups where token_hash = %s", (token_hash,))
+
+    def approve_signup(self, token_hash: str) -> bool:
+        with self.store.pool.connection() as conn:
+            pending = conn.execute("""
+                delete from kagopita.pending_signups
+                where token_hash = %s and expires_at > now() returning account
+                """, (token_hash,)).fetchone()
+            return bool(pending and self.insert(conn, pending[0]))
 
     def login(self, login_id: str, password: str) -> dict:
         with self.store.pool.connection() as conn:

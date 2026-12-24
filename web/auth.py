@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, StrictBool
 
 from database.accounts import Accounts, DuplicateLogin, InvalidCredentials, InvalidMasterPassword
 from database.cloud import CloudAccounts, CloudStore
+from web.approvals import MailUnavailable, send_approval, token_digest
 from web.images import CLOUD_UPLOAD_BYTES
 
 SESSION_COOKIE = "kagopita_session"
@@ -40,6 +41,10 @@ class SignupInput(LoginInput):
     password: NewPassword
     admin: StrictBool = False
     master_password: Annotated[str, StringConstraints(max_length=128)] = ""
+
+
+class ApprovalInput(BaseModel):
+    token: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{43}$")]
 
 
 class MasterInput(BaseModel):
@@ -184,6 +189,22 @@ def setup_auth(app: FastAPI, accounts: Accounts | CloudAccounts, cloud: CloudSto
             if cloud:
                 raise HTTPException(403, "Administrator signup is disabled.")
             auth.rate_limit(request, "admin-signup", 5)
+        if cloud:
+            token = secrets.token_urlsafe(32)
+            digest = token_digest(token)
+            try:
+                auth.password_operation(cloud.accounts.request_signup, values.name,
+                                        values.login_id, values.password, digest)
+            except DuplicateLogin as exc:
+                raise HTTPException(409, "This login ID is registered or pending.") from exc
+            try:
+                send_approval(values.name, values.login_id, token)
+            except MailUnavailable:
+                cloud.accounts.cancel_signup(digest)
+                raise HTTPException(503, "Could not send the approval request.") from None
+            response.status_code = 202
+            return {"pending": True}
+
         try:
             user = auth.password_operation(accounts.register, **values.model_dump())
         except DuplicateLogin as exc:
@@ -192,6 +213,14 @@ def setup_auth(app: FastAPI, accounts: Accounts | CloudAccounts, cloud: CloudSto
             raise HTTPException(403, "Incorrect master password.") from exc
         auth.start_session(request, response, user["user_id"])
         return {"user": user}
+
+    @app.post("/api/auth/approve")
+    def approve(values: ApprovalInput, request: Request):
+        _require_secure_connection(request)
+        auth.rate_limit(request, "approve", 30)
+        if not cloud or not cloud.accounts.approve_signup(token_digest(values.token)):
+            raise HTTPException(410, "Invalid or expired approval link.")
+        return {"approved": True}
 
     @app.post("/api/auth/login")
     def login(values: LoginInput, request: Request, response: Response):

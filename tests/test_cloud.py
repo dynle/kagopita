@@ -19,6 +19,7 @@ from database.migrate_cloud import migrate
 from database.models import ProductInput
 from jev.client import JevClient
 from web.app import create_app
+from web.auth import SESSION_COOKIE
 from web.images import CLOUD_UPLOAD_BYTES
 
 PASSWORD = "test-password"
@@ -96,7 +97,7 @@ def test_migration_auth_photos_and_drafts_across_instances(cloud, jpeg, private_
     product = local.create(ITEM, jpeg)
     accounts = Accounts(tmp_path)
     admin = accounts.register(name="Test admin", login_id="Admin", password=PASSWORD,
-                              admin=True, master_password="1234")
+                              admin=True, master_password="fixture-master")
     member = accounts.register(name="Test member", login_id="Member", password=PASSWORD,
                                admin=False, master_password="")
     rows = accounts._read()
@@ -163,14 +164,74 @@ def test_migration_auth_photos_and_drafts_across_instances(cloud, jpeg, private_
         assert second.put(f"/api/products/{product.id}/photo", files=files).status_code == 403
         assert second.post("/api/basket/quote", json={"items": [{"product_id": product.id, "quantity": 2}]}).json()["total_jpy"] == 460
         signup = {"name": "New person", "login_id": "new-user", "password": PASSWORD}
-        assert second.post("/api/auth/signup", json={**signup, "admin": True, "master_password": "1234"}).status_code == 403
-        assert second.post("/api/auth/signup", json=signup).json()["user"]["role"] == "member"
+        assert second.post("/api/auth/signup", json={**signup, "admin": True, "master_password": "fixture-master"}).status_code == 403
+        assert second.post("/api/auth/signup", json={**signup, "login_id": "Member"}).status_code == 409
 
     replay = make_store(cloud, transport)
     with replay.photos.client, replay.pool:
         assert migrate(replay, tmp_path) == {"products_added": 0, "photos_added": 0, "accounts_added": 0}
         current = {p.id: p for p in replay.catalog.list()}[product.id]
         assert current.price_jpy == 230 and current.image_name == attached.json()["image_name"]
+
+
+def test_owner_approval_across_instances(cloud, private_storage, monkeypatch):
+    transport, _ = private_storage
+    mail = []
+    monkeypatch.setenv("KAGOPITA_PUBLIC_URL", "https://site.example.test")
+    monkeypatch.setenv("KAGOPITA_APPROVAL_EMAIL", "owner@example.test")
+    monkeypatch.setenv("KAGOPITA_EMAIL_FROM", "signup@example.test")
+    monkeypatch.setenv("RESEND_API_KEY", "test-only")
+
+    def deliver(url, **kwargs):
+        assert url == "https://api.resend.com/emails"
+        mail.append(kwargs["json"])
+        return httpx.Response(200, json={"id": "mock"}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", deliver)
+    options = {"base_url": "https://site.example.test"}
+    signup = {"name": "<New>", "login_id": "new-user", "password": PASSWORD}
+    with TestClient(create_app(cloud=make_store(cloud, transport), vercel=True), **options) as client:
+        result = client.post("/api/auth/signup", json=signup)
+        assert result.status_code == 202 and result.json() == {"pending": True}
+        assert SESSION_COOKIE not in client.cookies
+        assert login(client, "new-user").status_code == 401
+        assert client.get("/api/status").status_code == 401
+        assert client.post("/api/auth/signup", json={**signup, "login_id": "NEW-user"}).status_code == 409
+        assert len(mail) == 1 and mail[0]["to"] == ["owner@example.test"]
+        assert PASSWORD not in str(mail) and "&lt;New&gt;" in mail[0]["html"]
+        token = mail[0]["html"].split('href="https://site.example.test/#approve=')[1].split('"')[0]
+        assert token not in result.text
+        with connect(cloud) as conn:
+            stored = conn.execute("select token_hash, account from kagopita.pending_signups").fetchone()
+            assert stored[0] != token and stored[1]["PASSWORD"].startswith("scrypt$")
+
+    with TestClient(create_app(cloud=make_store(cloud, transport)), **options) as owner:
+        path = "/api/auth/approve"
+        assert owner.get(path).status_code == 405
+        assert owner.post(path, json={"token": "x" * 43}).status_code == 410
+        assert owner.post(path, json={"token": token}, headers={"Origin": "https://other.test"}).status_code == 403
+        assert login(owner, "new-user").status_code == 401
+        assert owner.post(path, json={"token": token}).status_code == 200
+        assert owner.post(path, json={"token": token}).status_code == 410
+        assert owner.get("/api/status").status_code == 401
+        assert login(owner, "new-user").json()["user"]["role"] == "member"
+        assert owner.get("/api/status").status_code == 200
+
+
+def test_failed_delivery_and_expiry(cloud, private_storage, monkeypatch):
+    transport, _ = private_storage
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    signup = {"name": "New", "login_id": "pending", "password": PASSWORD}
+    with TestClient(create_app(cloud=make_store(cloud, transport)), base_url="https://testserver") as client:
+        assert client.post("/api/auth/signup", json=signup).status_code == 503
+        tokens = []
+        monkeypatch.setattr("web.auth.send_approval", lambda name, login, token: tokens.append(token))
+        assert client.post("/api/auth/signup", json=signup).status_code == 202
+        with connect(cloud) as conn:
+            conn.execute("update kagopita.pending_signups set expires_at = now()")
+        assert client.post("/api/auth/approve", json={"token": tokens[0]}).status_code == 410
+        assert login(client, "pending").status_code == 401
+        assert client.post("/api/auth/signup", json=signup).status_code == 202
 
 
 def test_cloud_limits_are_atomic_and_shared(cloud, private_storage):
@@ -264,7 +325,7 @@ def test_mac_launcher_shares_catalog_with_vercel_and_keeps_openjev(
     catalog = Catalog(tmp_path)
     catalog.path.write_text(",".join(Catalog.fields) + "\n", encoding="utf-8")
     Accounts(tmp_path).register(name="Test admin", login_id="Admin", password=PASSWORD,
-                                admin=True, master_password="1234")
+                                admin=True, master_password="fixture-master")
     initializer = make_store(cloud, transport)
     with initializer.photos.client, initializer.pool:
         migrate(initializer, tmp_path)
