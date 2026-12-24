@@ -10,3 +10,8 @@ openjev/
 node_modules/
 web/frontend/node_modules/
 web/dist/
+database/*.webloc
+*.key
+*.pem
+*.p12
+*.pfx

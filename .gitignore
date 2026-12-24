@@ -238,3 +238,11 @@ evaluation-data/
 
 # Vercel project link and build output
 /.vercel/
+
+# Private developer settings and dashboard shortcuts
+.serena/
+database/*.webloc
+*.key
+*.pem
+*.p12
+*.pfx
