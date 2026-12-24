@@ -1,5 +1,8 @@
 // Translate display messages at the browser boundary while preserving API diagnostics.
 const messages = new Map<string, string>([
+  ['This login ID is registered or pending.', 'このログインIDは登録済みか承認待ちです。'],
+  ['Could not send the approval request.', '承認依頼を送信できませんでした。後でもう一度お試しください。'],
+  ['Invalid or expired approval link.', 'このリンクは無効か期限切れです。'],
   ['Check the account form.', '入力内容を確認してください。'],
   ['Sign in required.', 'ログインしてください。'],
   ['Administrator access required.', '管理者権限が必要です。'],

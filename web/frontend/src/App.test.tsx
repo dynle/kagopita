@@ -1,6 +1,7 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {App} from './App';
+import {ApprovalScreen} from './Account';
 import {Basket} from './Basket';
 import {Overlay, validDetection} from './Overlay';
 import {photoRequest, yen} from './api';
@@ -43,6 +44,38 @@ describe('account UI', () => {
     expect(await screen.findByRole('button', {name:'ログイン'})).toBeTruthy();
   });
 
+  it('keeps applicants signed out until the owner confirms the request', async () => {
+    const fetch = vi.fn(async (path: string) => {
+      if (path === '/api/auth/session') return response({user:null, admin_signup_enabled:false});
+      if (path === '/api/auth/signup') return response({pending:true});
+      throw new Error('Unexpected sign-in');
+    });
+    vi.stubGlobal('fetch', fetch);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', {name:'会員登録'}));
+    fireEvent.change(screen.getByLabelText('お名前'), {target:{value:'申請者'}});
+    fireEvent.change(screen.getByLabelText('ログインID'), {target:{value:'pending'}});
+    for (const field of ['パスワード', 'パスワード（確認）']) {
+      fireEvent.change(screen.getByLabelText(field), {target:{value:'example-password'}});
+    }
+    fireEvent.submit(screen.getByRole('button', {name:'登録する'}).closest('form')!);
+    await screen.findByText(/管理者の承認後にログインできます/);
+    expect(screen.getByRole('button', {name:'ログイン'})).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('requires a deliberate approval click and sends the token in the POST body', async () => {
+    const fetch = vi.fn(async () => response({approved:true}));
+    vi.stubGlobal('fetch', fetch);
+    render(<ApprovalScreen token="test-token" />);
+    expect(fetch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', {name:'登録を承認する'}));
+    await screen.findByText(/承認しました/);
+    expect(fetch).toHaveBeenCalledWith('/api/auth/approve', expect.objectContaining({
+      method:'POST', body:JSON.stringify({token:'test-token'}),
+    }));
+  });
+
   it('hides administrator signup on the hosted site', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => response({user:null, admin_signup_enabled:false})));
     render(<App />);
@@ -57,7 +90,7 @@ describe('account UI', () => {
     vi.stubGlobal('fetch', vi.fn(async (path: string, request?: RequestInit) => {
       if (path === '/api/auth/session') return response({user:null});
       if (path === '/api/auth/signup') {
-        expect(JSON.parse(String(request?.body))).toMatchObject({admin:true, master_password:'1234'});
+        expect(JSON.parse(String(request?.body))).toMatchObject({admin:true, master_password:'fixture-master'});
         return response({user});
       }
       if (path === '/api/status') return response({});
@@ -72,7 +105,7 @@ describe('account UI', () => {
     fireEvent.change(screen.getByLabelText('ログインID'), {target:{value:'admin1'}});
     fireEvent.change(screen.getByLabelText('パスワード', {exact:true}), {target:{value:'admin-password'}});
     fireEvent.change(screen.getByLabelText('パスワード（確認）'), {target:{value:'admin-password'}});
-    fireEvent.change(screen.getByLabelText('マスターパスワード'), {target:{value:'1234'}});
+    fireEvent.change(screen.getByLabelText('マスターパスワード'), {target:{value:'fixture-master'}});
     fireEvent.submit(screen.getByRole('button', {name:'登録する'}).closest('form')!);
     expect(await screen.findByRole('button', {name:/商品マスター/})).toBeTruthy();
     fireEvent.click(screen.getByRole('button', {name:'会員情報を開く'}));

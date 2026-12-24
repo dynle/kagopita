@@ -3,18 +3,53 @@ import type {FormEvent} from 'react';
 import {api, errorMessage} from './api';
 import type {AccountUser} from './types';
 
-type UserResponse = {user: AccountUser};
+type UserResponse = {user: AccountUser} | {pending: true};
+
+export function ApprovalScreen({token}: {token: string}) {
+  const [state, setState] = useState<'ready' | 'busy' | 'done' | 'failed'>('ready');
+  const [error, setError] = useState('');
+
+  async function approve() {
+    setState('busy');
+    try {
+      await api('/api/auth/approve', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({token}),
+      });
+      setState('done');
+    } catch (cause) {
+      setError(errorMessage(cause));
+      setState('failed');
+    }
+  }
+
+  return <main className="auth-screen">
+    <section className="auth-card">
+      <h1>カゴピタ</h1>
+      <h2>会員登録の承認</h2>
+      {state === 'done' ? <p role="status">承認しました。申請者はログインできます。</p> : <>
+        <p>メールに記載の申請者にお会計と画像認識の利用を許可しますか？</p>
+        {state === 'failed' && <p className="notice error" role="alert">{error}</p>}
+        <button className="primary" disabled={state === 'busy'} onClick={approve}>
+          {state === 'busy' ? '処理中…' : '登録を承認する'}
+        </button>
+      </>}
+      <a href="/">カゴピタに戻る</a>
+    </section>
+  </main>;
+}
 
 export function LoginScreen({onSignIn, adminSignupEnabled = true}: {
   onSignIn: (user: AccountUser) => void;
   adminSignupEnabled?: boolean;
 }) {
+  const [pending, setPending] = useState(false);
   const [signingUp, setSigningUp] = useState(false);
   const [admin, setAdmin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   function switchForm() {
+    setPending(false);
     setSigningUp(value => !value);
     setAdmin(false);
     setError('');
@@ -31,16 +66,22 @@ export function LoginScreen({onSignIn, adminSignupEnabled = true}: {
       return;
     }
     setError('');
+    setPending(false);
     setBusy(true);
     try {
       const body = signingUp
         ? {name: String(data.get('name') ?? ''), login_id, password, admin,
            master_password: admin ? String(data.get('master_password') ?? '') : ''}
         : {login_id, password};
-      const {user} = await api<UserResponse>(signingUp ? '/api/auth/signup' : '/api/auth/login', {
+      const result = await api<UserResponse>(signingUp ? '/api/auth/signup' : '/api/auth/login', {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
       });
-      onSignIn(user);
+      if ('pending' in result) {
+        setSigningUp(false);
+        setPending(true);
+      } else {
+        onSignIn(result.user);
+      }
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -53,6 +94,8 @@ export function LoginScreen({onSignIn, adminSignupEnabled = true}: {
     <section className="auth-card" aria-labelledby="auth-title">
       <div className="auth-brand"><span className="brand-mark" aria-hidden="true">▤</span><h1>カゴピタ</h1></div>
       <h2 id="auth-title">{signingUp ? '会員登録' : 'ログイン'}</h2>
+      {pending && <p className="notice" role="status">登録を申請しました。管理者の承認後にログインできます。</p>}
+      {signingUp && !adminSignupEnabled && <p>ご利用には管理者の承認が必要です。</p>}
       {!secure && <p className="notice error" role="alert">ログインにはHTTPS接続が必要です。</p>}
       <form key={signingUp ? 'signup' : 'login'} className="account-form" onSubmit={submit}>
         <fieldset disabled={busy || !secure}>
