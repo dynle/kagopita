@@ -1,5 +1,15 @@
 # Kagopita progress
 
+## Public README demo
+
+The public release reached `main` at `efc2b14`. The [README demo](../README.md#demo)
+uses live production screenshots in `docs/demo/`. One photo request returned
+a partial two-item estimate of ¥334. The five-item ¥748 example uses manual
+quantities. The walkthrough also covers the administrator product list.
+Keep the original JPEG, session data and account credentials out of Git.
+The demo covers file upload. Physical camera and email approval verification
+are separate checks.
+
 ## Public release preparation
 
 The shared signup route now requires owner approval. The pending table and

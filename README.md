@@ -13,12 +13,44 @@ Sign in to the project’s provider accounts to use these dashboards.
 
 ## Demo
 
-[Open Kagopita](https://kagopita.vercel.app) with an approved account.
-To request access, select **会員登録** and submit the form with **登録する**.
+[Open Kagopita](https://kagopita.vercel.app/) to estimate a basket total from a photo. This walkthrough uses the live Japanese interface and the store’s tax-inclusive prices.
 
-Kagopita uses a camera to estimate which products are in a shopping basket and how many units it contains. It calculates the estimated total using prices from the store’s product master.
+### 1. Sign in
 
-The local prototype supports product and photo registration, CSV import and export, manual quantity entry, and repeated camera capture using TypeSafe Jev or a local OpenJev server. Live recognition accuracy and physical phone cameras still need testing. Payment is outside the current implementation. See the [Vercel and Supabase deployment guide](docs/vercel-deployment.md) for hosted accounts and catalog storage. See the [development plan](docs/development-plan.md) for the research questions and acceptance criteria.
+Enter your login ID and password, then select **ログイン**. To request an account, select **会員登録**, fill in the form and choose **登録する**. You can sign in once the owner approves your request.
+
+<img src="docs/demo/sign-in.png" width="320" alt="Kagopita sign-in form with empty login ID and password fields and a membership request button">
+
+### 2. Choose a basket photo
+
+On **お会計**, select **写真を選ぶ** to upload a JPEG or PNG. Recognition starts automatically. This example uses `IMG_4611.jpeg`. To take a new photo instead, select **カメラ起動**.
+
+<img src="docs/demo/photo-controls.png" width="660" alt="Checkout controls with カメラ起動 on the left and 写真を選ぶ on the right">
+
+### 3. Review the estimate
+
+TypeSafe Jev counted one cola (¥80) and one pasta item (¥254). The red outline marks the pasta box. **一部未確認** means some quantities still need checking, so **¥334** is a partial estimate. Compare **商品明細** with the basket and review the items in the yellow notice.
+
+![Live recognition result with the pasta outlined in red, two items on the receipt, a ¥334 estimate and quantity warnings](docs/demo/basket-estimate.png)
+
+### 4. Adjust the quantities and recalculate
+
+Expand **数量を手入力** below the receipt. To reproduce this five-item example, keep the cola and pasta at one each. Set Waffle, barley tea (麦茶) and natto (納豆) to one each, then select **合計を計算**. You can also enter quantities without uploading a photo.
+
+| Enter quantities | Check the total |
+| --- | --- |
+| <img src="docs/demo/quantities.png" width="300" alt="Manual quantity form with five products set to one and the cleaner set to zero"> | <img src="docs/demo/manual-total.png" width="346" alt="Five-item receipt showing a tax-inclusive manual total of ¥748"> |
+
+**手入力の合計** shows **¥748** including tax. The waffle (¥200), barley tea (¥106) and natto (¥108) added ¥414 to the estimate. The demo ends at the price check. Kagopita does not process payments.
+
+<details>
+<summary>Administrator view · Browse the product catalog</summary>
+
+Open **商品マスター** to search by product name or JAN code. The **商品一覧** list shows the photos and prices used at checkout. Select **編集** to edit a product or **写真変更** to replace its reference photo.
+
+<img src="docs/demo/product-list.png" width="480" alt="Kagopita product list with search, product thumbnails, tax-inclusive prices and editing controls">
+
+</details>
 
 ## Project structure
 
