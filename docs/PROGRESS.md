@@ -1,9 +1,21 @@
 # Kagopita progress
 
+## Public release preparation
+
+The shared signup route now requires owner approval. The pending table and
+activation transaction live in `database/cloud.sql` and `database/cloud.py`.
+`web/approvals.py` sends the owner link, `web/auth.py` gates signup, and
+`web/frontend/src/Account.tsx` and `main.tsx` handle review and pending state.
+The CSV bootstrap now requires explicit configuration in `database/accounts.py`.
+The pending table is installed. The first production email attempts were
+rejected because the sender domain was unverified. Verify delivery and
+approval using the [deployment guide](vercel-deployment.md#signup-approval).
+The [README](../README.md#project-management) links to the hosting, storage,
+recognition and email dashboards. Local Finder shortcuts are ignored.
+
 ## Vercel deployment branch
 
-- Production is served from [kagopita.vercel.app](https://kagopita.vercel.app)
-  by `dynle/kagopita` on Vercel Hobby. The deployed commit is
+- The recorded Vercel Hobby deployment used commit
   `30af2cbe07a312d6fcd278029a7cc7c77cdede88` on `deploy/vercel-supabase`,
   tagged `v0.1.0-vercel.1`.
 - `app.py`, `vercel.json`, and `pyproject.toml` define the same-origin Vercel
@@ -13,15 +25,13 @@
 - `web/app.py`, `web/auth.py`, and `web/frontend/src/` enforce deployed
   restrictions. The Mac now shares the Supabase catalog, photos, and accounts
   with Vercel while retaining Local OpenJev. Legacy CSVs remain a migration
-  source. The `database` folder has Finder links to the live tables.
+  source.
   `tests/test_cloud.py`
   checks cross-instance persistence, permissions, and daily limits against
   local Postgres with mocked external services. Verification passed with 94
   Python tests, 15 frontend tests, and a local Vercel production build.
-- Supabase Free stores the three migrated products and private photos, one
-  admin, and one member. The second migration added zero rows or photos.
-  The application connects through the Tokyo transaction pooler using the
-  schema-scoped `kagopita_app` role.
+- A second migration added zero rows or photos. The application connects
+  through the transaction pooler with a schema-scoped role.
 - Production checks passed for member signup, admin and member permissions,
   manual pricing, disabled OpenJev, and session, catalog, and CSV draft
   persistence across redeployment. The HTTPS camera preview worked with a

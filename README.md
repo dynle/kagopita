@@ -1,5 +1,21 @@
 # Kagopita
 
+## Project management
+
+Sign in to the project’s provider accounts to use these dashboards.
+
+| Service | Management links |
+| --- | --- |
+| Vercel | [Kagopita dashboard](https://vercel.com/dynle/kagopita) · [Team usage](https://vercel.com/dynle/~/usage) · [Deployments](https://vercel.com/dynle/kagopita/deployments) · [Runtime logs](https://vercel.com/dynle/kagopita/logs) |
+| Supabase | [Accounts](https://supabase.com/dashboard/project/rygoxhdfnazbfoyzmblm/editor/17666?schema=kagopita) · [Pending signups](https://supabase.com/dashboard/project/rygoxhdfnazbfoyzmblm/editor/25624?schema=kagopita) · [Products](https://supabase.com/dashboard/project/rygoxhdfnazbfoyzmblm/editor/17657?schema=kagopita) |
+| TypeSafe Jev | [Recognition usage](https://console.typesafe.ai/usage) |
+| Resend | [Sent approval emails](https://resend.com/emails) · [API logs](https://resend.com/logs) |
+
+## Demo
+
+[Open Kagopita](https://kagopita.vercel.app) with an approved account.
+To request access, select **会員登録** and submit the form with **登録する**.
+
 Kagopita uses a camera to estimate which products are in a shopping basket and how many units it contains. It calculates the estimated total using prices from the store’s product master.
 
 The local prototype supports product and photo registration, CSV import and export, manual quantity entry, and repeated camera capture using TypeSafe Jev or a local OpenJev server. Live recognition accuracy and physical phone cameras still need testing. Payment is outside the current implementation. See the [Vercel and Supabase deployment guide](docs/vercel-deployment.md) for hosted accounts and catalog storage. See the [development plan](docs/development-plan.md) for the research questions and acceptance criteria.
@@ -41,8 +57,11 @@ Open the [app](http://127.0.0.1:8000) to register products and enter quantities 
 ### Accounts
 
 The Mac and Vercel use the same Supabase accounts. Sign in with your existing
-account or use **会員登録** to create a member account. Accounts start at zero
-points. Existing admins can manage the product catalog. Sessions last 12 hours.
+account or use **会員登録 → 登録する** to request membership. The owner
+receives a review link by email. After approval, sign in with your chosen
+login ID and password. New members start at zero points. See
+[signup configuration](docs/vercel-deployment.md#signup-approval) for setup.
+Existing admins can manage the product catalog. Sessions last 12 hours.
 Use HTTPS on other devices.
 
 ### Camera controls
@@ -168,10 +187,9 @@ in a private Supabase Storage bucket. Product photos are normalized to JPEG,
 with EXIF stripped. The checkout does not save basket frames to disk.
 The old CSV files under `database/data/` are a migration source.
 
-To view live rows, open **Supabase Products.webloc** or **Supabase Accounts.webloc**
-in Finder from the `database` folder. The shortcuts open the Supabase dashboard
-and require a project sign-in. Use the Kagopita admin screen to manage products
-and attach photos.
+To view live rows, sign in to the Supabase dashboard and select the
+`kagopita` schema in the Table Editor. Use the Kagopita admin screen to
+manage products and attach photos.
 
 The admin CSV export provides a spreadsheet snapshot. It preserves leading zeros
 and omits the images. Use the separate CSV import template for bulk changes

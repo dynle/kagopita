@@ -29,6 +29,45 @@ billed separately. [TypeSafe pricing](https://help.typesafe.ai/articles/51872021
    optional Jev configuration. Keep secrets out of Git, browser variables, and
    chat. An isolated Supabase project can be used for preview testing.
 
+## Signup approval
+
+Before deploying, apply [database/cloud.sql](../database/cloud.sql) to the
+shared database. For an existing installation, run just the
+`create table if not exists kagopita.pending_signups` statement as the
+application schema owner. The server needs select, insert and delete on that
+table. Update both servers that share the accounts database.
+
+Set these server-side variables in Vercel Production and the ignored Mac
+`.env`. Use a separate database and mail settings for previews.
+
+- `KAGOPITA_PUBLIC_URL` is the canonical HTTPS production origin, without a path.
+- `KAGOPITA_APPROVAL_EMAIL` receives all requests. Confirm access to this mailbox.
+- `KAGOPITA_EMAIL_FROM` is a sender on a verified Resend domain. For a
+  [test to the Resend account owner](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain),
+  use `onboarding@resend.dev`. A personal Gmail address can receive requests
+  but cannot serve as the Resend sender.
+- `RESEND_API_KEY` is a Resend sending key. Disable click tracking on the
+  sending domain to avoid link rewriting. See [Resend tracking settings](https://resend.com/blog/introducing-custom-tracking-domain).
+
+[Resend email API](https://resend.com/docs/api-reference/emails/send-email)
+
+Restart the Mac server and redeploy Vercel. Restrict access to previous
+deployments that can still write accounts. Review existing members before
+opening access. Existing accounts retain their permissions.
+
+Submit **登録する** in a private window. The applicant should see an approval
+notice and be unable to sign in or use recognition. The email identifies
+the applicant by their self-reported name and login ID. Verify the person
+before selecting **登録を承認する** on the review page. Each link works once
+and expires after 24 hours. Ignore unwanted requests. The applicant can
+then sign in on either server. Missing mail settings or a rejected send
+block registration. Expired requests are cleared on the next signup.
+
+For legacy CSV installations only, set `KAGOPITA_INITIAL_MASTER_PASSWORD`
+privately to bootstrap the first administrator, then rotate it from the
+admin screen and remove the setting. Existing local master hashes take
+precedence. Cloud administrator signup stays disabled.
+
 ## Verify and release
 
 - Run the existing Python suite and frontend build and tests. To exercise the
@@ -38,7 +77,7 @@ billed separately. [TypeSafe pricing](https://help.typesafe.ai/articles/51872021
 - Push the deployment branch. From a clean checkout of that verified commit,
   run `npx vercel deploy --prod`. Record the production URL and commit in
   [progress](PROGRESS.md).
-- On the production URL, verify new member signup, existing account login,
+- On the production URL, verify new member approval and login, existing account login,
   camera preview with HTTPS, manual pricing, and the disabled OpenJev option.
   Confirm that members are denied catalog and photo management and admins can
   use them. Verify that a signed-in session and data survive redeployment.
